@@ -201,6 +201,20 @@ python -m ml.evaluate
 - **Warning days**: simulated days from the first qualifying fault alert to
   the failure day, according to the committed evaluation definition.
 
+## Phase 2 evaluation snapshot
+
+Across seeds 2026–2045, the score-gated Dhwani pipeline averaged 1.15 false
+alarms out of 8 test machines, zero missed failures out of 3 fault test
+machines, and a 20.65-day mean of per-seed median warning days. The RMS
+comparator averaged 1.25, zero, and 14.15 days respectively. The frozen
+baseline ablation is reported separately. By the committed decision rule,
+Dhwani beats RMS in both baseline comparisons. These numbers come only from
+the seeded synthetic simulator; they do not reproduce the deck's false-alarm
+denominator or establish real-world performance. Multiple autoencoder fits
+emitted LBFGS convergence warnings, which are documented with the metrics in
+[`phase2_summary.md`](./results/phase2_summary.md). No model settings were
+changed after observing the results.
+
 ## Glossary
 
 - **Ageing drift**: a slow change in a machine's baseline vibration, modeled
