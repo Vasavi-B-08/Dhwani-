@@ -17,7 +17,7 @@ SAMPLE_RATE_HZ = 4096
 SAMPLES_PER_DAY = SAMPLE_RATE_HZ
 FAULT_START_DAY = 35
 FAILURE_DAY = 60
-COHORT_COUNTS = (("healthy", 8), ("ageing", 6), ("fault", 6))
+COHORT_COUNTS = (("healthy", 6), ("ageing", 7), ("fault", 7))
 COHORT_COLORS = {"healthy": "#39856a", "ageing": "#d18b27", "fault": "#bf4a45"}
 LOAD_MODES = {"light": (18.0, 0.8), "heavy": (24.0, 1.2)}
 ROLLING_ELEMENTS = 8
@@ -26,8 +26,11 @@ CONTACT_ANGLE_RADIANS = 0.0
 RESONANCE_BAND_HZ = (500.0, 900.0)
 RESONANCE_HZ = 700.0
 RINGDOWN_SECONDS = 0.004
-IMPACT_AMPLITUDE = 4.0
+IMPACT_AMPLITUDE = 2.0
+FAULT_GROWTH_EXPONENT = 1.5
 AGEING_DRIFT_AMPLITUDE = 0.12
+GEAR_MODULATION_DEPTH_RANGE = (0.4, 0.8)
+GEAR_FREQUENCY_OFFSET_HZ = 1.0
 ENVELOPE_HARMONICS = (1, 2, 3)
 ENVELOPE_PLOT_MAX_HZ = 240.0
 ENVELOPE_BANDWIDTH_HZ = 1.5
@@ -45,6 +48,8 @@ class SyntheticFleet:
     shaft_hz: np.ndarray
     bpfo_hz: np.ndarray
     fault_severity: np.ndarray
+    machine_baselines: np.ndarray
+    noise_levels: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -96,17 +101,6 @@ def _bpfo_frequency(shaft_hz: float) -> float:
     return float(geometry_factor * shaft_hz)
 
 
-def _band_limited_sensor_noise(
-    random: np.random.Generator, sample_count: int
-) -> np.ndarray:
-    """Create repeatable sensor noise below the resonance-analysis band."""
-    noise = random.normal(0.0, 0.008, sample_count)
-    frequencies = np.fft.rfftfreq(sample_count, d=1 / SAMPLE_RATE_HZ)
-    spectrum = np.fft.rfft(noise)
-    spectrum[frequencies >= RESONANCE_BAND_HZ[0]] = 0
-    return np.fft.irfft(spectrum, n=sample_count)
-
-
 def _add_outer_race_impacts(
     signal: np.ndarray, bpfo_hz: float, severity: float
 ) -> None:
@@ -131,6 +125,9 @@ def generate_fleet(seed: int = SEED) -> SyntheticFleet:
     machine_count = sum(count for _, count in COHORT_COUNTS)
     random = np.random.default_rng(seed)
     time = np.arange(SAMPLES_PER_DAY, dtype=np.float64) / SAMPLE_RATE_HZ
+    machine_baselines = random.uniform(0.14, 0.24, machine_count)
+    noise_levels = random.uniform(0.004, 0.014, machine_count)
+    gear_amplitudes = random.uniform(0.008, 0.025, machine_count)
     signals = np.empty(
         (machine_count, DAYS, SAMPLES_PER_DAY), dtype=np.float64
     )
@@ -148,8 +145,9 @@ def generate_fleet(seed: int = SEED) -> SyntheticFleet:
     )
 
     for machine_index, cohort in enumerate(cohorts):
-        baseline_amplitude = 0.18 + 0.01 * (machine_index % 5)
-        sensor_noise = _band_limited_sensor_noise(random, SAMPLES_PER_DAY)
+        baseline_amplitude = machine_baselines[machine_index]
+        noise_level = noise_levels[machine_index]
+        gear_amplitude = gear_amplitudes[machine_index]
 
         for day_index in range(DAYS):
             day = day_index + 1
@@ -171,7 +169,26 @@ def generate_fleet(seed: int = SEED) -> SyntheticFleet:
                 * load_multiplier
                 * np.sin(2 * np.pi * 2 * rotation_hz * time)
             )
-            signal += sensor_noise
+            signal += random.normal(0.0, noise_level, SAMPLES_PER_DAY)
+
+            for harmonic in (3, 4, 5):
+                harmonic_amplitude = baseline_amplitude * random.uniform(0.01, 0.04)
+                harmonic_phase = random.uniform(0, 2 * np.pi)
+                signal += harmonic_amplitude * np.sin(
+                    2 * np.pi * harmonic * rotation_hz * time + harmonic_phase
+                )
+
+            nuisance_frequency = defect_hz + random.uniform(
+                -GEAR_FREQUENCY_OFFSET_HZ, GEAR_FREQUENCY_OFFSET_HZ
+            )
+            nuisance_phase = random.uniform(0, 2 * np.pi)
+            nuisance_amplitude = gear_amplitude * random.uniform(0.5, 1.5)
+            modulation_depth = random.uniform(*GEAR_MODULATION_DEPTH_RANGE)
+            signal += nuisance_amplitude * (
+                1
+                + modulation_depth
+                * np.sin(2 * np.pi * nuisance_frequency * time + nuisance_phase)
+            ) * np.cos(2 * np.pi * RESONANCE_HZ * time)
 
             if cohort == "ageing":
                 ageing_progress = day_index / (DAYS - 1)
@@ -182,6 +199,7 @@ def generate_fleet(seed: int = SEED) -> SyntheticFleet:
                 severity = (day - FAULT_START_DAY + 1) / (
                     FAILURE_DAY - FAULT_START_DAY + 1
                 )
+                severity = severity**FAULT_GROWTH_EXPONENT
                 fault_severity[machine_index, day_index] = severity
                 _add_outer_race_impacts(signal, defect_hz, severity)
 
@@ -197,6 +215,8 @@ def generate_fleet(seed: int = SEED) -> SyntheticFleet:
         shaft_hz=shaft_hz,
         bpfo_hz=bpfo_hz,
         fault_severity=fault_severity,
+        machine_baselines=machine_baselines,
+        noise_levels=noise_levels,
     )
 
 
@@ -383,11 +403,18 @@ def main() -> None:
     save_fleet_waterfall(fleet, waterfall_path)
     save_machine_health_plot(fleet, machine_index, machine_path)
     save_envelope_waterfall(fleet, machine_index, envelope_path)
+    cohort_summary = ", ".join(
+        "{0}={1}".format(cohort, fleet.cohorts.count(cohort))
+        for cohort, _ in COHORT_COUNTS
+    )
     print(
-        "Generated synthetic windows for {0} machines across {1} days with seed {2}.".format(
-            len(fleet.machine_names), DAYS, SEED
+        "Generated {0} synthetic machines across {1} days ({2}); seed {3}.".format(
+            len(fleet.machine_names), DAYS, cohort_summary, SEED
         )
     )
+    print("Simulated channel: vibration at {0} Hz; no 16 kHz microphone.".format(
+        SAMPLE_RATE_HZ
+    ))
     print("Plots saved to:")
     print("  {0}".format(waterfall_path))
     print("  {0}".format(machine_path))

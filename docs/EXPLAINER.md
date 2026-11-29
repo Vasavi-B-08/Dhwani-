@@ -4,9 +4,9 @@
 
 Phase 1 generates raw vibration windows for a seeded fleet of **synthetic**
 machines. Each machine has a window for every simulated operating day. The
-fleet has healthy, gradually ageing, and outer-race fault examples. These are
-computer-generated signals, not measurements from real machines or a claim of
-field performance.
+fleet contains 6 healthy machines, 7 ageing machines, and 7 fault machines,
+generated with seed 2026. These are computer-generated signals, not
+measurements from real machines or a claim of field performance.
 
 The simulator distinguishes operating variation from damage:
 
@@ -15,7 +15,8 @@ The simulator distinguishes operating variation from damage:
 - Ageing machines gradually gain vibration at shaft rotation frequency. They
   have no simulated bearing impacts.
 - Fault machines receive repeating impacts at BPFO, beginning on day 35 and
-  growing to the simulated failure day, day 60.
+  growing non-linearly to the simulated failure day, day 60. The early impacts
+  are intentionally small enough to overlap normal BPFO-band energy.
 
 The signal assumptions are intentionally visible in `simulator/generate.py`.
 The simulated bearing has eight rolling elements, a ball-to-pitch-diameter
@@ -24,9 +25,16 @@ times shaft speed. Light and heavy modes use shaft speeds of 18 Hz and 24 Hz.
 The impact ring-down is centered at 700 Hz. These are chosen simulation
 parameters, not measurements of a particular loom or bearing.
 
-The seeded background sensor-noise pattern is low-pass and repeats for each
-machine. That makes load changes, ageing, and injected impacts separately
-inspectable. It is not intended to reproduce every source of real sensor noise.
+Each machine has a distinct seeded baseline and broadband noise level. Windows
+also include shaft harmonics and a varying, non-fault periodic modulation near
+BPFO. That modulation represents nuisance vibration such as gear mesh or
+looseness; it is a smooth oscillation, not an injected bearing impact. These
+nuisance signals make healthy BPFO-band energy small, non-zero, and variable,
+so a future scorer cannot get a perfect result by treating any BPFO energy as a
+fault.
+
+**Only the vibration channel is simulated**, sampled at 4096 Hz. The separate
+16 kHz microphone/audio channel from the product concept is not simulated.
 
 ## Architecture
 
@@ -55,18 +63,18 @@ handed the answer. A future CWRU, MIMII, or IMS adapter can implement the same
 ## Files and outputs
 
 - `simulator/__init__.py`: marks the simulator as an importable Python package.
-- `simulator/generate.py`: defines the seeded fleet, load modes, bearing
-  geometry, raw windows, common sensor-adapter interface, envelope analysis,
-  and plot functions. Running it writes three plots under
-  `simulator/outputs/`.
+- `simulator/generate.py`: defines seeded machine profiles, load modes, bearing
+  geometry, raw windows, nuisance signals, fault impacts, the common
+  sensor-adapter interface, envelope analysis, and plot functions. Running it
+  writes three plots under `simulator/outputs/`.
 - `simulator/outputs/fleet_waterfall.png`: one daily RMS trace per machine.
 - `simulator/outputs/machine_20_health.png`: one fault-cohort machine's RMS
   trend, with fault-start and simulated-failure markers.
 - `simulator/outputs/machine_20_envelope_waterfall.png`: one faulted machine's
   envelope-spectrum magnitude by day. The overlay labels 1x, 2x, and 3x BPFO.
-- `tests/test_simulator.py`: checks seeded raw windows, load-mode variation,
-  gradual ageing, fault progression, BPFO energy separation, adapter output,
-  and plot validation.
+- `tests/test_simulator.py`: checks seeded and distinct machine profiles,
+  load-mode variation, gradual ageing, small overlapping early fault energy,
+  BPFO energy variability and growth, adapter output, and plot validation.
 - `requirements.txt`: lists NumPy for signal generation and FFTs, Matplotlib
   for plots, and pytest for tests. The envelope calculation uses NumPy's FFT,
   so it does not need SciPy.
@@ -81,10 +89,11 @@ python -m simulator.generate
 python -m pytest -q
 ```
 
-The generator prints the fleet size, simulated duration, fixed seed, and plot
-paths. All three plots say `SYNTHETIC DATA`. The test suite checks that the
-envelope energy near 1x, 2x, and 3x BPFO rises for fault machines after fault
-onset, while healthy and ageing profiles remain at the numerical noise floor.
+The generator prints the fleet size, cohort split, fixed seed, and plot paths.
+All three plots say `SYNTHETIC DATA`. The tests check that healthy BPFO energy
+is non-zero and variable, early fault energy overlaps the healthy range, later
+fault energy rises, and ageing drift does not create BPFO impacts or meaningful
+BPFO-band growth.
 
 This phase does not train a model, issue alerts, calculate warning days, or
 report false-alarm rates. Those are evaluation questions for Phase 2; no result
@@ -98,6 +107,7 @@ is inferred from these plots.
 - **Analytic signal / envelope**: a mathematical way to estimate how the
   strength of a vibration changes over time.
 - **Bearing**: a machine part that supports a rotating shaft.
+- **Broadband noise**: small random vibration spread over many frequencies.
 - **BPFO (ball-pass frequency, outer race)**: the rate at which rolling
   elements pass a defect on a bearing's stationary outer ring. In this
   simulator it is calculated from shaft speed and the stated bearing geometry.
@@ -116,6 +126,8 @@ is inferred from these plots.
   frequency. Here the base is BPFO.
 - **Load mode**: the simulated light or heavy operating condition, each with a
   different shaft speed and vibration amplitude.
+- **Modulation**: a repeating change in the strength of a signal. Here a
+  non-fault modulation can create energy near BPFO without bearing impacts.
 - **Outer-race fault**: simulated damage on the stationary outer ring of a
   bearing.
 - **Periodic impact**: a repeated short vibration pulse. The simulator spaces
