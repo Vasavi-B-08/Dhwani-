@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Iterator, Protocol
 
 import matplotlib
 
@@ -12,71 +13,179 @@ import numpy as np
 
 SEED = 2026
 DAYS = 60
-SAMPLES_PER_DAY = 1024
+SAMPLE_RATE_HZ = 4096
+SAMPLES_PER_DAY = SAMPLE_RATE_HZ
 FAULT_START_DAY = 35
 FAILURE_DAY = 60
 COHORT_COUNTS = (("healthy", 8), ("ageing", 6), ("fault", 6))
 COHORT_COLORS = {"healthy": "#39856a", "ageing": "#d18b27", "fault": "#bf4a45"}
+LOAD_MODES = {"light": (18.0, 0.8), "heavy": (24.0, 1.2)}
+ROLLING_ELEMENTS = 8
+BALL_TO_PITCH_DIAMETER_RATIO = 0.25
+CONTACT_ANGLE_RADIANS = 0.0
+RESONANCE_BAND_HZ = (500.0, 900.0)
+RESONANCE_HZ = 700.0
+RINGDOWN_SECONDS = 0.004
+IMPACT_AMPLITUDE = 4.0
+AGEING_DRIFT_AMPLITUDE = 0.12
+ENVELOPE_HARMONICS = (1, 2, 3)
+ENVELOPE_PLOT_MAX_HZ = 240.0
+ENVELOPE_BANDWIDTH_HZ = 1.5
 
 
 @dataclass(frozen=True)
 class SyntheticFleet:
-    """Raw daily vibration signals and their daily RMS summaries."""
+    """Synthetic daily vibration windows and their simulator metadata."""
 
     signals: np.ndarray
     daily_rms: np.ndarray
     machine_names: tuple[str, ...]
     cohorts: tuple[str, ...]
+    load_modes: np.ndarray
+    shaft_hz: np.ndarray
+    bpfo_hz: np.ndarray
+    fault_severity: np.ndarray
+
+
+@dataclass(frozen=True)
+class SensorWindow:
+    """One vibration window with machine and operating-condition metadata."""
+
+    machine_id: str
+    day: int
+    sample_rate_hz: int
+    samples: np.ndarray
+    load_mode: str
+    shaft_hz: float
+    bpfo_hz: float
+
+
+class SensorAdapter(Protocol):
+    """Common stream interface for synthetic and future real-data sources."""
+
+    def iter_windows(self) -> Iterator[SensorWindow]:
+        """Yield one window at a time in source order."""
+        ...
+
+
+@dataclass(frozen=True)
+class SyntheticSensorAdapter:
+    """Expose generated windows without exposing their synthetic fault labels."""
+
+    fleet: SyntheticFleet
+
+    def iter_windows(self) -> Iterator[SensorWindow]:
+        for machine_index, machine_name in enumerate(self.fleet.machine_names):
+            for day_index in range(DAYS):
+                yield SensorWindow(
+                    machine_id=machine_name,
+                    day=day_index + 1,
+                    sample_rate_hz=SAMPLE_RATE_HZ,
+                    samples=self.fleet.signals[machine_index, day_index],
+                    load_mode=str(self.fleet.load_modes[machine_index, day_index]),
+                    shaft_hz=float(self.fleet.shaft_hz[machine_index, day_index]),
+                    bpfo_hz=float(self.fleet.bpfo_hz[machine_index, day_index]),
+                )
+
+
+def _bpfo_frequency(shaft_hz: float) -> float:
+    """Calculate BPFO from the simulator's stated bearing geometry."""
+    geometry_factor = (ROLLING_ELEMENTS / 2) * (
+        1 - BALL_TO_PITCH_DIAMETER_RATIO * np.cos(CONTACT_ANGLE_RADIANS)
+    )
+    return float(geometry_factor * shaft_hz)
+
+
+def _band_limited_sensor_noise(
+    random: np.random.Generator, sample_count: int
+) -> np.ndarray:
+    """Create repeatable sensor noise below the resonance-analysis band."""
+    noise = random.normal(0.0, 0.008, sample_count)
+    frequencies = np.fft.rfftfreq(sample_count, d=1 / SAMPLE_RATE_HZ)
+    spectrum = np.fft.rfft(noise)
+    spectrum[frequencies >= RESONANCE_BAND_HZ[0]] = 0
+    return np.fft.irfft(spectrum, n=sample_count)
+
+
+def _add_outer_race_impacts(
+    signal: np.ndarray, bpfo_hz: float, severity: float
+) -> None:
+    """Add BPFO-periodic impacts, each exciting a decaying bearing resonance."""
+    ringdown_count = int(RINGDOWN_SECONDS * SAMPLE_RATE_HZ)
+    ringdown_time = np.arange(ringdown_count) / SAMPLE_RATE_HZ
+    ringdown = np.exp(-ringdown_time / RINGDOWN_SECONDS) * np.cos(
+        2 * np.pi * RESONANCE_HZ * ringdown_time
+    )
+    impact_count = int(np.ceil(bpfo_hz))
+
+    for impact_index in range(impact_count):
+        start = int(round(impact_index * SAMPLE_RATE_HZ / bpfo_hz))
+        end = min(start + ringdown_count, signal.size)
+        signal[start:end] += (
+            IMPACT_AMPLITUDE * severity * ringdown[: end - start]
+        )
 
 
 def generate_fleet(seed: int = SEED) -> SyntheticFleet:
-    """Build a reproducible fleet of synthetic bearing signals."""
+    """Build raw, reproducible vibration windows for the synthetic fleet."""
     machine_count = sum(count for _, count in COHORT_COUNTS)
     random = np.random.default_rng(seed)
-    time = np.arange(SAMPLES_PER_DAY) / SAMPLES_PER_DAY
-    signals = np.empty((machine_count, DAYS, SAMPLES_PER_DAY), dtype=np.float32)
-    machine_names = tuple("Machine {0:02d}".format(i + 1) for i in range(machine_count))
+    time = np.arange(SAMPLES_PER_DAY, dtype=np.float64) / SAMPLE_RATE_HZ
+    signals = np.empty(
+        (machine_count, DAYS, SAMPLES_PER_DAY), dtype=np.float64
+    )
+    load_modes = np.empty((machine_count, DAYS), dtype="<U5")
+    shaft_hz = np.empty((machine_count, DAYS), dtype=np.float32)
+    bpfo_hz = np.empty((machine_count, DAYS), dtype=np.float32)
+    fault_severity = np.zeros((machine_count, DAYS), dtype=np.float32)
+    machine_names = tuple(
+        "Machine {0:02d}".format(index + 1) for index in range(machine_count)
+    )
     cohorts = tuple(
         cohort
         for cohort, count in COHORT_COUNTS
         for _ in range(count)
     )
 
-    impact_positions = np.arange(0, SAMPLES_PER_DAY, 64)
-    impact_shape = np.exp(-np.arange(24) / 4.0)
-
     for machine_index, cohort in enumerate(cohorts):
-        baseline = 0.20 + 0.01 * (machine_index % 5)
-        rotation = np.sin(2 * np.pi * 5 * time)
-        harmonic = 0.12 * np.sin(2 * np.pi * 17 * time)
+        baseline_amplitude = 0.18 + 0.01 * (machine_index % 5)
+        sensor_noise = _band_limited_sensor_noise(random, SAMPLES_PER_DAY)
 
         for day_index in range(DAYS):
             day = day_index + 1
-            ageing_progress = np.clip((day - 14) / (DAYS - 14), 0, 1)
-            fault_progress = np.clip(
-                (day - (FAULT_START_DAY - 1)) / (FAILURE_DAY - (FAULT_START_DAY - 1)),
-                0,
-                1,
-            )
+            mode = "heavy" if (day_index + machine_index) % 2 else "light"
+            rotation_hz, load_multiplier = LOAD_MODES[mode]
+            defect_hz = _bpfo_frequency(rotation_hz)
+            load_modes[machine_index, day_index] = mode
+            shaft_hz[machine_index, day_index] = rotation_hz
+            bpfo_hz[machine_index, day_index] = defect_hz
 
-            signal = baseline * rotation + harmonic
+            signal = (
+                baseline_amplitude
+                * load_multiplier
+                * np.sin(2 * np.pi * rotation_hz * time)
+            )
+            signal += (
+                baseline_amplitude
+                * 0.12
+                * load_multiplier
+                * np.sin(2 * np.pi * 2 * rotation_hz * time)
+            )
+            signal += sensor_noise
+
             if cohort == "ageing":
-                signal = signal + 0.20 * ageing_progress * rotation
-            elif cohort == "fault":
-                signal = signal + 0.15 * ageing_progress * rotation
-                signal = signal + 0.04 * fault_progress * rotation
+                ageing_progress = day_index / (DAYS - 1)
+                signal += AGEING_DRIFT_AMPLITUDE * ageing_progress * np.sin(
+                    2 * np.pi * rotation_hz * time
+                )
+            elif cohort == "fault" and day >= FAULT_START_DAY:
+                severity = (day - FAULT_START_DAY + 1) / (
+                    FAILURE_DAY - FAULT_START_DAY + 1
+                )
+                fault_severity[machine_index, day_index] = severity
+                _add_outer_race_impacts(signal, defect_hz, severity)
 
-                if day >= FAULT_START_DAY:
-                    impacts = np.zeros(SAMPLES_PER_DAY)
-                    for position in impact_positions:
-                        end = min(position + len(impact_shape), SAMPLES_PER_DAY)
-                        impacts[position:end] += impact_shape[: end - position]
-                    signal = signal + fault_progress * impacts
-
-            noise_scale = 0.07 + (0.02 * fault_progress if cohort == "fault" else 0)
-            signals[machine_index, day_index] = (
-                signal + random.normal(0, noise_scale, SAMPLES_PER_DAY)
-            )
+            signals[machine_index, day_index] = signal
 
     daily_rms = np.sqrt(np.mean(np.square(signals), axis=2))
     return SyntheticFleet(
@@ -84,7 +193,61 @@ def generate_fleet(seed: int = SEED) -> SyntheticFleet:
         daily_rms=daily_rms,
         machine_names=machine_names,
         cohorts=cohorts,
+        load_modes=load_modes,
+        shaft_hz=shaft_hz,
+        bpfo_hz=bpfo_hz,
+        fault_severity=fault_severity,
     )
+
+
+def envelope_spectrum(
+    samples: np.ndarray, sample_rate_hz: int = SAMPLE_RATE_HZ
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the magnitude spectrum of the resonance-band vibration envelope."""
+    values = np.asarray(samples, dtype=np.float64)
+    if values.ndim != 1 or values.size < 2:
+        raise ValueError("A vibration window must be a one-dimensional signal.")
+    if sample_rate_hz <= 2 * RESONANCE_BAND_HZ[1]:
+        raise ValueError("Sample rate must exceed twice the resonance-band limit.")
+
+    frequencies = np.fft.rfftfreq(values.size, d=1 / sample_rate_hz)
+    band = (frequencies >= RESONANCE_BAND_HZ[0]) & (
+        frequencies <= RESONANCE_BAND_HZ[1]
+    )
+    resonance = np.fft.irfft(np.fft.rfft(values) * band, n=values.size)
+    numerical_floor = (
+        np.finfo(np.float64).eps * np.max(np.abs(values)) * 128
+    )
+    if np.max(np.abs(resonance)) <= numerical_floor:
+        resonance = np.zeros_like(resonance)
+
+    full_spectrum = np.fft.fft(resonance)
+    analytic_multiplier = np.zeros(values.size)
+    analytic_multiplier[0] = 1
+    if values.size % 2 == 0:
+        analytic_multiplier[values.size // 2] = 1
+        analytic_multiplier[1 : values.size // 2] = 2
+    else:
+        analytic_multiplier[1 : (values.size + 1) // 2] = 2
+    envelope = np.abs(np.fft.ifft(full_spectrum * analytic_multiplier))
+    envelope = envelope - np.mean(envelope)
+
+    magnitude = np.abs(np.fft.rfft(envelope)) * (2 / values.size)
+    magnitude[0] *= 0.5
+    return np.fft.rfftfreq(values.size, d=1 / sample_rate_hz), magnitude
+
+
+def bpfo_band_energy(
+    samples: np.ndarray, bpfo_hz: float, sample_rate_hz: int = SAMPLE_RATE_HZ
+) -> float:
+    """Sum envelope-spectrum power around 1x, 2x, and 3x BPFO."""
+    frequencies, magnitude = envelope_spectrum(samples, sample_rate_hz)
+    energy = 0.0
+    for harmonic in ENVELOPE_HARMONICS:
+        center = harmonic * bpfo_hz
+        band = np.abs(frequencies - center) <= ENVELOPE_BANDWIDTH_HZ
+        energy += float(np.sum(np.square(magnitude[band])))
+    return energy
 
 
 def save_fleet_waterfall(fleet: SyntheticFleet, output_path: Path) -> None:
@@ -130,9 +293,15 @@ def save_machine_health_plot(
     days = np.arange(1, DAYS + 1)
     figure, axis = plt.subplots(figsize=(10, 5))
     axis.plot(days, fleet.daily_rms[machine_index], color="#315c9b", linewidth=2)
-    axis.axvline(FAULT_START_DAY, color=COHORT_COLORS["fault"], linestyle="--",
-                 label="Outer-race fault begins")
-    axis.axvline(FAILURE_DAY, color="#333333", linestyle=":", label="Failure day")
+    axis.axvline(
+        FAULT_START_DAY,
+        color=COHORT_COLORS["fault"],
+        linestyle="--",
+        label="Outer-race fault begins",
+    )
+    axis.axvline(
+        FAILURE_DAY, color="#333333", linestyle=":", label="Failure day"
+    )
     axis.set_title(
         "SYNTHETIC DATA — {0} ({1})".format(
             fleet.machine_names[machine_index], fleet.cohorts[machine_index]
@@ -148,22 +317,81 @@ def save_machine_health_plot(
     plt.close(figure)
 
 
+def save_envelope_waterfall(
+    fleet: SyntheticFleet, machine_index: int, output_path: Path
+) -> None:
+    """Save daily envelope spectra and the speed-dependent BPFO harmonics."""
+    if not 0 <= machine_index < len(fleet.machine_names):
+        raise IndexError("machine_index is outside the simulated fleet")
+    if fleet.cohorts[machine_index] != "fault":
+        raise ValueError("Envelope fault plot requires a fault-cohort machine")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    spectra = []
+    for day_index in range(DAYS):
+        _, magnitude = envelope_spectrum(fleet.signals[machine_index, day_index])
+        spectra.append(magnitude)
+
+    frequencies = np.fft.rfftfreq(SAMPLES_PER_DAY, d=1 / SAMPLE_RATE_HZ)
+    visible = frequencies <= ENVELOPE_PLOT_MAX_HZ
+    figure, axis = plt.subplots(figsize=(12, 6))
+    image = axis.imshow(
+        np.asarray(spectra)[:, visible].T,
+        origin="lower",
+        aspect="auto",
+        extent=(
+            0.5,
+            DAYS + 0.5,
+            frequencies[visible][0],
+            frequencies[visible][-1],
+        ),
+        cmap="magma",
+    )
+    days = np.arange(1, DAYS + 1)
+    for harmonic in ENVELOPE_HARMONICS:
+        axis.plot(
+            days,
+            fleet.bpfo_hz[machine_index] * harmonic,
+            linewidth=1.5,
+            label="{0}x BPFO".format(harmonic),
+        )
+
+    axis.set_title(
+        "SYNTHETIC DATA — Envelope spectrum waterfall ({0})".format(
+            fleet.machine_names[machine_index]
+        )
+    )
+    axis.set_xlabel("Operating day")
+    axis.set_ylabel("Envelope frequency (Hz)")
+    axis.set_xlim(1, DAYS)
+    axis.set_ylim(0, ENVELOPE_PLOT_MAX_HZ)
+    axis.legend(loc="upper left")
+    figure.colorbar(image, ax=axis, label="Envelope magnitude (synthetic units)")
+    figure.tight_layout()
+    figure.savefig(output_path, dpi=150)
+    plt.close(figure)
+
+
 def main() -> None:
     fleet = generate_fleet()
     output_dir = Path(__file__).resolve().parent / "outputs"
     waterfall_path = output_dir / "fleet_waterfall.png"
     machine_path = output_dir / "machine_20_health.png"
+    envelope_path = output_dir / "machine_20_envelope_waterfall.png"
+    machine_index = len(fleet.machine_names) - 1
 
     save_fleet_waterfall(fleet, waterfall_path)
-    save_machine_health_plot(fleet, len(fleet.machine_names) - 1, machine_path)
+    save_machine_health_plot(fleet, machine_index, machine_path)
+    save_envelope_waterfall(fleet, machine_index, envelope_path)
     print(
-        "Generated synthetic data for {0} machines across {1} days.".format(
-            len(fleet.machine_names), DAYS
+        "Generated synthetic windows for {0} machines across {1} days with seed {2}.".format(
+            len(fleet.machine_names), DAYS, SEED
         )
     )
     print("Plots saved to:")
     print("  {0}".format(waterfall_path))
     print("  {0}".format(machine_path))
+    print("  {0}".format(envelope_path))
 
 
 if __name__ == "__main__":
