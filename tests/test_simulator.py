@@ -44,6 +44,12 @@ def test_fleet_windows_are_seeded_and_include_both_load_modes():
     ]
 
 
+def test_demo_mode_can_disable_generated_faults():
+    fleet = generate_fleet(include_generated_faults=False)
+
+    assert np.all(fleet.fault_severity == 0)
+
+
 def test_ageing_drift_and_fault_severity_follow_their_profiles():
     fleet = generate_fleet()
     ageing_indices = [

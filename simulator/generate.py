@@ -93,6 +93,48 @@ class SyntheticSensorAdapter:
                 )
 
 
+class OuterRaceFaultInjector:
+    """Add repeatable outer-race impacts without exposing fault labels or dates."""
+
+    def __init__(
+        self, growth_windows: int = FAILURE_DAY - FAULT_START_DAY + 1
+    ) -> None:
+        if growth_windows < 1:
+            raise ValueError("Fault growth must span at least one window.")
+        self._growth_windows = growth_windows
+        self._elapsed_windows: dict[str, int] = {}
+
+    @property
+    def injected_machine_ids(self) -> tuple[str, ...]:
+        return tuple(sorted(self._elapsed_windows))
+
+    def inject(
+        self, machine_id: str, samples: np.ndarray, bpfo_hz: float
+    ) -> np.ndarray:
+        """Return a copied window with progressively stronger BPFO impacts."""
+        values = np.asarray(samples, dtype=np.float64)
+        if not machine_id:
+            raise ValueError("A machine ID is required for fault injection.")
+        if (
+            values.ndim != 1
+            or not np.all(np.isfinite(values))
+            or not np.isfinite(bpfo_hz)
+            or bpfo_hz <= 0
+        ):
+            raise ValueError("Fault injection requires a valid signal and BPFO.")
+
+        elapsed = self._elapsed_windows.get(machine_id, 0)
+        severity = min((elapsed + 1) / self._growth_windows, 1.0)
+        severity = severity**FAULT_GROWTH_EXPONENT
+        injected = values.copy()
+        _add_outer_race_impacts(injected, bpfo_hz, severity)
+        self._elapsed_windows[machine_id] = elapsed + 1
+        return injected
+
+    def reset(self) -> None:
+        self._elapsed_windows.clear()
+
+
 def _bpfo_frequency(shaft_hz: float) -> float:
     """Calculate BPFO from the simulator's stated bearing geometry."""
     geometry_factor = (ROLLING_ELEMENTS / 2) * (
@@ -120,7 +162,9 @@ def _add_outer_race_impacts(
         )
 
 
-def generate_fleet(seed: int = SEED) -> SyntheticFleet:
+def generate_fleet(
+    seed: int = SEED, *, include_generated_faults: bool = True
+) -> SyntheticFleet:
     """Build raw, reproducible vibration windows for the synthetic fleet."""
     machine_count = sum(count for _, count in COHORT_COUNTS)
     random = np.random.default_rng(seed)
@@ -195,7 +239,11 @@ def generate_fleet(seed: int = SEED) -> SyntheticFleet:
                 signal += AGEING_DRIFT_AMPLITUDE * ageing_progress * np.sin(
                     2 * np.pi * rotation_hz * time
                 )
-            elif cohort == "fault" and day >= FAULT_START_DAY:
+            elif (
+                include_generated_faults
+                and cohort == "fault"
+                and day >= FAULT_START_DAY
+            ):
                 severity = (day - FAULT_START_DAY + 1) / (
                     FAILURE_DAY - FAULT_START_DAY + 1
                 )

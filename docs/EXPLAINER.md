@@ -263,3 +263,103 @@ changed after observing the results.
   physical machine.
 - **Waterfall plot**: a plot that stacks vibration information by machine or
   day so changes can be compared over time.
+
+## Phase 4a — Local API and owner-controlled demo
+
+Phase 4a adds a local FastAPI service backed by SQLite. It reuses the Phase 2
+feature extractor, pooled scorer, per-machine baseline rules, and two-day alert
+rule without changing their code or thresholds. At startup, the service
+rebuilds the seed-2026 model from the fixed 12-machine calibration set and its
+first 14 raw windows, then loads the already committed score-gated Dhwani
+threshold from `docs/results/phase2_runs.csv`. Each state fit is checked to
+contain 84 calibration windows and seven features. Only the separate eight
+held-out machines are exposed by the API.
+
+The demo runtime gets sensor windows through `SyntheticSensorAdapter`. It
+streams one window per served machine for each day-step. During the first 14
+steps, each served machine builds its own baseline; scores start on day 15.
+Speed is estimated from the vibration samples and assigned to one of the
+calibration-fitted load states. No cohort label or known fault-day value is
+passed into feature extraction or scoring. The API's interactive fault action
+uses the simulator's physical outer-race impact injector to change only the
+selected machine's future sensor samples. The service uses a simulator run
+without its preassigned fault injections so that this manual action is clear.
+
+SQLite stores machine status, health history, alerts, advisory proposals,
+owner decisions, repair notes, and an append-only audit log. An alert proposal
+does not schedule work or control a machine. Approving or declining it records
+the owner's choice only. Reset restarts the seeded simulation and clears its
+current health, alert, and advisory state; audit history and repair notes are
+retained. If the API process restarts, it replays the saved number of day-steps
+and any queued sensor-input changes from the fixed seed, avoiding duplicate
+health-history rows while preserving the same sequence.
+
+The routes are `GET /api/machines`, `GET /api/machines/{id}/health`,
+`GET /api/alerts`, `GET /api/machines/{id}/advisory`,
+`POST /api/advisories/{id}/approve`, `POST /api/advisories/{id}/decline`,
+`POST /api/machines/{id}/sounds-odd`,
+`GET /api/machines/{id}/repair-log`, `POST /api/machines/{id}/repair-log`,
+`POST /api/simulation/step`,
+`POST /api/simulation/fault`, `POST /api/simulation/reset`, and
+`GET /api/audit-log`. `GET /api/health` reports the seed, split sizes, model
+threshold, and current simulation day.
+
+### Phase 4a files
+
+- `api/__init__.py`: marks the API package for Python imports.
+- `api/demo.py`: rebuilds the fixed calibration model, loads its committed
+  threshold, creates per-machine baselines from streamed windows, and applies
+  the existing lagged update and two-consecutive-day rules.
+- `api/database.py`: creates the SQLite tables and persists health, alerts,
+  advisory proposals, owner actions, repair notes, and audit events.
+- Runtime `api/dhwani.sqlite3`: created locally for SQLite persistence; it is
+  ignored by Git and is not a checked-in dataset.
+- `api/main.py`: defines the FastAPI endpoints, local React development CORS,
+  request validation, and owner-approval routes. There is no machine-control
+  endpoint.
+- `simulator/generate.py`: adds a reusable copy-on-inject outer-race fault
+  generator and an option for the API demo to suppress automatic cohort fault
+  injection. The simulator's existing default generation remains unchanged.
+- `tests/test_api.py`: checks the held-out serving split, persisted alert
+  behavior, owner actions, simulated sensor injection, reset reproducibility,
+  and rejection of calibration machines.
+- `requirements.txt`: lists FastAPI, Uvicorn, and HTTPX alongside the existing
+  ML and test packages.
+
+### Run the Phase 4a API
+
+Install dependencies if needed, then from the repository root run:
+
+```powershell
+python -m uvicorn api.main:app --reload
+```
+
+The first startup fits the deterministic calibration model. The API is then
+available at `http://127.0.0.1:8000`; its interactive endpoint list is at
+`http://127.0.0.1:8000/docs`. Example requests:
+
+```powershell
+curl.exe http://127.0.0.1:8000/api/health
+curl.exe http://127.0.0.1:8000/api/machines
+curl.exe -X POST http://127.0.0.1:8000/api/simulation/step
+```
+
+The health response reports `data_label: "demo data"`, seed 2026, the frozen
+calibration threshold, 12 calibration machines, eight served machines, and
+84 training windows per state. The first 14 day-step responses show no score
+while each served machine's baseline is learned. Later responses contain
+normalized scores, the 1.0 alert line, and any newly persisted alerts.
+The frozen autoencoder settings can still produce the Phase 2 LBFGS
+convergence warning during startup; this phase does not retune the model.
+
+### Phase 4a glossary additions
+
+- **API (application programming interface)**: a set of named requests that
+  lets the web app ask the backend for data or submit an owner action.
+- **Endpoint**: one specific API address and operation, such as requesting
+  machine health history.
+- **FastAPI**: a Python framework used here to define the local HTTP API.
+- **SQLite**: a small database stored in one local file; this prototype uses
+  it for health history and audit records.
+- **Audit log**: a time-stamped history of proposals and owner actions that is
+  retained when the demo simulation is reset.

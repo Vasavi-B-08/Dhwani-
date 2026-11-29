@@ -1,5 +1,8 @@
 __pycache__/
 .pytest_cache/
+.env
+.env.*
+!.env.example
 
 # Keep downloaded bearing datasets and their archives out of the repository.
 /data/
@@ -7,3 +10,6 @@ __pycache__/
 *.zip
 *.rar
 *.7z
+
+# Local API database files.
+/api/*.sqlite3
