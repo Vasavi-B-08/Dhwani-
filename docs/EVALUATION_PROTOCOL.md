@@ -94,7 +94,9 @@ label-free rule:
 
 - After scoring sequence position `t` and applying its alert rule, begin at
   `t=29` and consider only that machine's window at position `t-14`. This
-  avoids reusing initial baseline windows.
+  means the first candidate is position 15, exactly 14 days old, and avoids
+  reusing any of the initial positions 1–14. Sequence positions are one-based
+  and correspond to operating days in this simulator.
 - Accept the update only if no alert fired for that machine on positions
   `t-13` through `t`, inclusive.
 - Update mean as `mean_new = 0.99 * mean_old + 0.01 * sample`.
@@ -137,7 +139,8 @@ calibration machines and false-alarm budget.
 
 An alert occurs only when the normalized score is **strictly greater than
 1.0 on two consecutive daily windows**. The first day that can be scored is
-day 15; with the two-day rule, the earliest possible alert is day 16.
+day 15; this is the first eligible scoring day, not an emitted alert. With the
+two-day rule, the earliest possible emitted alert is day 16.
 
 ## Calibration budget and threshold selection
 
@@ -161,7 +164,9 @@ the 20-seed mean and range—not a single split—the main evidence.
 - **Warning days:** for each fault machine alerted on or after day 35,
   `60 - first alert day on or after day 35`.
 - **Missed failure:** a fault test machine with no alert before day 60. An
-  alert first emitted on day 60 is a miss under this definition.
+  alert first emitted on day 60 is a miss under this definition. It also has
+  zero warning days under the warning formula; report both outcomes rather
+  than changing either boundary.
 - **Reported metrics:** for every seed, method, and baseline policy, report
   false alarms out of 8, missed failures out of 3, and median warning days
   over alerted fault machines where defined. Report seed-level rows and the
