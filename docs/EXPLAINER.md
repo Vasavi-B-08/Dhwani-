@@ -99,6 +99,108 @@ This phase does not train a model, issue alerts, calculate warning days, or
 report false-alarm rates. Those are evaluation questions for Phase 2; no result
 is inferred from these plots.
 
+## Phase 2 — ML scoring and evaluation
+
+The Phase 2 scorer is one fixed pipeline applied to the synthetic raw windows.
+`ml/features.py` extracts seven values from each window: RMS, peak, crest
+factor, excess kurtosis, two broad frequency-band energies, and combined
+envelope energy near the first three BPFO harmonics. Its public feature
+function accepts samples, sample rate, and BPFO metadata—not cohort labels or
+day numbers. `ml/evaluate.py` obtains each window through the sensor adapter,
+keeps labels on the evaluation side, and estimates shaft speed from the raw
+signal.
+
+`ml/evaluate.py` creates a fresh stratified calibration/test split for each
+seed. The load-state model is fitted from calibration machines' first 14 days
+of estimated shaft speed only. Each machine's first 14 feature windows set
+its own mean and spread. After that normalization, each state model is fitted
+on 84 calibration windows with seven features. Test machines never fit the
+pooled models or choose thresholds.
+
+`ml/scoring.py` fits one Ledoit-Wolf covariance model and one small
+autoencoder for each inferred state. Their scaled scores are averaged into a
+single Dhwani score. The comparator uses only the normalized RMS feature.
+Thresholds are selected independently for each method and baseline policy,
+using calibration machines and the same false-alarm budget. The emitted
+alert requires two consecutive daily scores strictly above the normalized
+line at 1.0.
+
+The headline baseline slowly updates from a window 14 days old, and only
+while no alert has fired during the most recent 14 positions. The predeclared
+frozen-baseline comparison never updates after the first 14 windows. This
+score-gated update cannot know whether an unseen sub-threshold change is a
+fault; it can absorb slow changes, so its warning-time impact must be reported.
+
+`docs/EVALUATION_PROTOCOL.md` defines the complete experiment before results
+are run. Once the code and tests are committed, `python -m ml.evaluate` runs
+seeds 2026–2045 and writes a CSV table and a score plot under
+`docs/results/`. These are synthetic results, not evidence from real machines.
+The evaluation summary must report means and ranges across all 20 regenerated
+fleets, and keep seed 2026 as an example rather than the headline.
+
+### Phase 2 files
+
+- `ml/__init__.py`: marks the scoring code as an importable Python package.
+- `ml/features.py`: turns one adapter-provided vibration window into the
+  seven protocol-defined numeric features and estimates shaft frequency for
+  load-state grouping.
+- `ml/scoring.py`: owns per-machine standardization, pooled state models,
+  score fusion, the plain-RMS comparator, and the two-consecutive-day alert
+  rule.
+- `ml/evaluate.py`: performs reproducible stratified splits, fits only from
+  calibration data, selects thresholds only on calibration data, evaluates
+  held-out test machines, and creates the required table and plot.
+- `tests/test_ml.py`: checks feature shape and values, training eligibility
+  and per-state sample counts, the alert boundary, label isolation, split
+  stratification, and calibration-only threshold selection.
+- `requirements.txt`: includes scikit-learn for covariance shrinkage,
+  K-means state grouping, and the small autoencoder.
+
+Run the focused checks before evaluating:
+
+```powershell
+python -m pytest tests/test_ml.py -q
+```
+
+Only after the implementation commit, run the predeclared evaluation:
+
+```powershell
+python -m ml.evaluate
+```
+
+## Phase 2 glossary additions
+
+- **Anomaly score**: one value summarizing how unusual a window looks
+  compared with that machine's own baseline and the pooled model.
+- **Autoencoder**: a small neural network trained to reconstruct normal input;
+  unusual input is expected to reconstruct less accurately.
+- **Calibration set**: the machines allowed to fit states, pooled models,
+  component scales, and alert thresholds.
+- **Covariance**: a matrix describing how feature values vary and move
+  together in normal examples.
+- **Excess kurtosis**: a measure of how strongly a signal has unusually large
+  peaks compared with a normal-shaped distribution.
+- **False alarm**: an alert on a healthy or ageing machine, or on a fault
+  machine before its simulated fault begins.
+- **K-means**: a method that groups similar numeric observations around a
+  chosen number of centers; here it separates two speed/load states.
+- **Mahalanobis distance**: a distance from normal that accounts for feature
+  scales and correlations instead of treating every feature independently.
+- **Population standard deviation**: the typical spread of all baseline
+  windows, calculated without a sample-size correction.
+- **RMS baseline**: the machine's typical RMS level, used by the simple
+  comparator to measure how far a later RMS value has risen.
+- **Shrinkage**: a statistical adjustment that stabilizes a covariance
+  estimate when the training sample is small or features are correlated.
+- **Standardization**: subtracting a machine's baseline mean and dividing by
+  its baseline spread so its features are compared on a common scale.
+- **Test set**: held-out machines used only to measure performance after all
+  model and threshold choices are fixed.
+- **Threshold**: the calibrated boundary above which a score counts as
+  unusual; the final normalized alert line is 1.0.
+- **Warning days**: simulated days from the first qualifying fault alert to
+  the failure day, according to the committed evaluation definition.
+
 ## Glossary
 
 - **Ageing drift**: a slow change in a machine's baseline vibration, modeled
