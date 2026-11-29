@@ -31,3 +31,10 @@ as field validation or as a production-ready failure predictor.
 The full metric definitions and results are in
 [`EVALUATION_PROTOCOL.md`](./EVALUATION_PROTOCOL.md) and
 [`results/phase2_summary.md`](./results/phase2_summary.md).
+
+## Real-data validation
+
+NASA IMS Set 2 was downloaded and inspected; it spans about 6.8 days, which
+fails the Phase 3 protocol's 14-day baseline requirement, so no real-data
+scoring was run. Any later real-data check will be a separately labelled
+exploratory analysis with a pre-declared amendment.
