@@ -5,6 +5,7 @@ import numpy as np
 from ml.evaluate import (
     CALIBRATION_FALSE_ALARM_BUDGET,
     BASELINE_WINDOWS,
+    CalibrationFailure,
     build_training_windows,
     calibrate_threshold,
     select_calibration_threshold,
@@ -182,6 +183,10 @@ def test_threshold_selection_is_calibration_only_and_meets_budget():
             select_calibration_threshold
         ).parameters
     )
+    with np.testing.assert_raises(CalibrationFailure):
+        select_calibration_threshold(
+            candidates, np.array([3, 2, 4]), CALIBRATION_FALSE_ALARM_BUDGET
+        )
 
 
 def test_calibrated_threshold_does_not_depend_on_test_machine_data():

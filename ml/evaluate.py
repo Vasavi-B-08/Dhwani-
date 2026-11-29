@@ -70,6 +70,10 @@ class ThresholdSelection:
     calibration_false_alarms: int
 
 
+class CalibrationFailure(RuntimeError):
+    """Raised when calibration cannot meet its predeclared false-alarm budget."""
+
+
 def split_machines(machine_ids: tuple[str, ...], cohorts: tuple[str, ...],
                    seed: int) -> MachineSplit:
     """Make the protocol's stratified calibration/test machine split."""
@@ -324,7 +328,9 @@ def select_calibration_threshold(
         raise ValueError("Threshold candidates and calibration counts must align.")
     eligible = np.flatnonzero(counts <= budget)
     if eligible.size == 0:
-        raise RuntimeError("No calibration threshold meets the false-alarm budget.")
+        raise CalibrationFailure(
+            "No calibration threshold meets the false-alarm budget."
+        )
     index = int(eligible[0])
     return ThresholdSelection(float(values[index]), int(counts[index]))
 
@@ -354,7 +360,9 @@ def calibrate_threshold(
     candidates = np.unique(candidate_scores[:, BASELINE_WINDOWS:])
     candidates = candidates[np.isfinite(candidates) & (candidates > 0)]
     if candidates.size == 0:
-        raise RuntimeError("Calibration produced no positive threshold candidates.")
+        raise CalibrationFailure(
+            "Calibration produced no positive threshold candidates."
+        )
 
     counts = _replay_threshold_candidates(
         candidates,
@@ -408,22 +416,28 @@ def _summarize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 row for row in rows
                 if row["method"] == method and row["baseline_policy"] == policy
             ]
+            valid = [
+                row for row in selected
+                if row["calibration_status"] == "success"
+            ]
+            failures = len(selected) - len(valid)
             warnings = [
                 float(row["median_warning_days"])
-                for row in selected
+                for row in valid
                 if row["median_warning_days"] != ""
             ]
             for metric in ("test_false_alarms", "test_missed_failures"):
-                values = [int(row[metric]) for row in selected]
+                values = [int(row[metric]) for row in valid if row[metric] != ""]
                 summary.append(
                     {
                         "method": method,
                         "baseline_policy": policy,
                         "metric": metric,
-                        "mean": float(np.mean(values)),
-                        "minimum": int(np.min(values)),
-                        "maximum": int(np.max(values)),
+                        "mean": float(np.mean(values)) if values else float("nan"),
+                        "minimum": int(np.min(values)) if values else float("nan"),
+                        "maximum": int(np.max(values)) if values else float("nan"),
                         "defined_seeds": len(values),
+                        "calibration_failures": failures,
                     }
                 )
             summary.append(
@@ -435,6 +449,7 @@ def _summarize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "minimum": float(np.min(warnings)) if warnings else float("nan"),
                     "maximum": float(np.max(warnings)) if warnings else float("nan"),
                     "defined_seeds": len(warnings),
+                    "calibration_failures": failures,
                 }
             )
     return summary
@@ -443,17 +458,25 @@ def _summarize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _print_summary(rows: list[dict[str, Any]]) -> None:
     summary = _summarize_rows(rows)
     print(
-        "method,baseline,metric,20-seed mean,range,defined seeds"
+        "method,baseline,metric,mean,range,defined seeds,calibration failures"
     )
     for item in summary:
         print(
-            "{method},{baseline_policy},{metric},{mean:.4f},[{minimum},{maximum}],{defined_seeds}".format(
+            "{method},{baseline_policy},{metric},{mean:.4f},"
+            "[{minimum},{maximum}],{defined_seeds},{calibration_failures}".format(
                 **item
             )
         )
     print("\nSeed 2026 example:")
     for row in rows:
         if row["seed"] == SEED_START:
+            if row["calibration_status"] == "failed":
+                print(
+                    "{method},{baseline_policy},calibration failure: {failure_reason}".format(
+                        **row
+                    )
+                )
+                continue
             print(
                 "{method},{baseline_policy},threshold={selected_threshold:.6g},"
                 "false_alarms={test_false_alarms}/8,missed={test_missed_failures}/3,"
@@ -498,6 +521,8 @@ def _write_results(rows: list[dict[str, Any]]) -> None:
         "test_machines",
         "features",
         "training_windows_per_state",
+        "calibration_status",
+        "failure_reason",
         "calibration_false_alarm_budget",
         "calibration_false_alarms",
         "selected_threshold",
@@ -571,15 +596,41 @@ def evaluate_seed(
 
     for method in METHODS:
         for policy in BASELINE_POLICIES:
-            selection = calibrate_threshold(
-                calibration_features,
-                calibration_states,
-                calibration_baselines,
-                calibration_cohorts,
-                method,
-                policy,
-                scorer,
-            )
+            try:
+                selection = calibrate_threshold(
+                    calibration_features,
+                    calibration_states,
+                    calibration_baselines,
+                    calibration_cohorts,
+                    method,
+                    policy,
+                    scorer,
+                )
+            except CalibrationFailure as error:
+                rows.append(
+                    {
+                        "seed": seed,
+                        "method": method,
+                        "baseline_policy": policy,
+                        "calibration_machines": len(calibration),
+                        "test_machines": len(test),
+                        "features": FEATURE_COUNT,
+                        "training_windows_per_state": (
+                            scorer.state_models[0].training_window_count
+                        ),
+                        "calibration_status": "failed",
+                        "failure_reason": str(error),
+                        "calibration_false_alarm_budget": (
+                            CALIBRATION_FALSE_ALARM_BUDGET
+                        ),
+                        "calibration_false_alarms": "",
+                        "selected_threshold": "",
+                        "test_false_alarms": "",
+                        "test_missed_failures": "",
+                        "median_warning_days": "",
+                    }
+                )
+                continue
             scores, alert_days = score_machine_group(
                 test_features,
                 test_states,
@@ -601,6 +652,8 @@ def evaluate_seed(
                     "training_windows_per_state": (
                         scorer.state_models[0].training_window_count
                     ),
+                    "calibration_status": "success",
+                    "failure_reason": "",
                     "calibration_false_alarm_budget": CALIBRATION_FALSE_ALARM_BUDGET,
                     "calibration_false_alarms": selection.calibration_false_alarms,
                     "selected_threshold": selection.threshold,
@@ -637,7 +690,12 @@ def run_evaluation() -> list[dict[str, Any]]:
             seed_2026_scores = example_scores
             seed_2026_cohorts = example_cohorts
     _write_results(all_rows)
-    _write_score_plot(seed_2026_scores, seed_2026_cohorts)
+    if set(seed_2026_scores) == {"fault", "ageing"}:
+        _write_score_plot(seed_2026_scores, seed_2026_cohorts)
+    else:
+        print(
+            "Seed 2026 score plot unavailable because headline calibration failed."
+        )
     _print_summary(all_rows)
     print("\nResults CSV: {0}".format(CSV_PATH))
     print("Score plot: {0}".format(PLOT_PATH))
