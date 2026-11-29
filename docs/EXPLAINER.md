@@ -479,3 +479,102 @@ alert. This is a simulator demonstration, not field validation.
   sends a small JSON message and receives text.
 - **Lyzr mode**: the mode label indicates whether a draft came from the
   configured Lyzr REST call or the local fixed template.
+
+## Phase 4c — Mobile-first app
+
+Phase 4c is a React + TypeScript web client for the existing Phase 4 API. It
+does not add endpoints or change agent, scoring, or simulation behavior. The
+fleet and machine detail views display API-backed status and history. The
+chart uses the alert line returned with each health point and marks stored
+alerts. During the API's first 14 days, the app says **“Learning this
+machine's normal”** instead of displaying a score.
+
+The advisory view uses the API's English, Kannada, or Hindi template and
+displays the API mode and weak-evidence explanation. “Yes, plan it” calls only
+the existing approval route; “Later” records deferral. The app shows “Plan
+recorded” only after the approval request succeeds. Sounds-odd feedback and
+owner-entered repair notes are sent to their existing routes. No screen can
+control a machine.
+
+Every view has a persistent “Demo data” label, API mode, and simulation day.
+If the API cannot be reached, the app shows **“Offline: API not reachable”**
+and does not queue actions. A small service worker caches the built app shell
+and same-origin static assets so the shell can open offline; it does not cache
+or fabricate live API responses.
+
+### Phase 4c files
+
+- `app/package.json` and `app/package-lock.json`: define and lock the small
+  React, TypeScript, Vite, and Vitest toolchain and its run commands.
+- `app/index.html`: page metadata, viewport setup, and requested typefaces.
+- `app/vite.config.ts`: configures the React plugin and Vitest.
+- `app/tsconfig*.json`: strict TypeScript configuration for browser code and
+  Vite tooling.
+- `app/.env.example`: documents `VITE_API_BASE_URL`; the default points to
+  the local FastAPI server.
+- `app/.gitignore`: keeps installed packages, build output, and local
+  environment files out of git.
+- `app/src/types.ts`: describes the API response shapes used by the UI.
+- `app/src/api.ts`: calls only existing API routes and reports HTTP errors.
+- `app/src/viewModels.ts`: maps API values into learning states, statuses,
+  chart points, and empty-state messages.
+- `app/src/App.tsx`: implements fleet cards, detail/chart/advisory, language
+  selection, approval, feedback, repair and audit logs, and demo controls.
+- `app/src/styles.css`: mobile-first dark theme, accessible focus treatment,
+  and responsive layout.
+- `app/src/main.tsx`: mounts React and registers the production service worker.
+- `app/public/sw.js`: caches the app shell and static assets; it never
+  intercepts or queues API writes.
+- `app/src/viewModels.test.ts` and `app/src/api.test.ts`: cover chart mapping,
+  learning and empty states, and that approval posts only to the approve
+  endpoint.
+- `docs/screenshots/fleet.png`, `docs/screenshots/detail.png`, and
+  `docs/screenshots/advisory.png`: browser captures of the synthetic demo
+  screens at a 360-pixel viewport, using seed 2026 after Machine 01's injected
+  fault produced an alert on day 19.
+
+### Run and verify Phase 4c
+
+From the repository root, start the API in one terminal:
+
+```powershell
+python -m pip install -r requirements.txt
+python -m uvicorn api.main:app --reload
+```
+
+In another terminal, start the app:
+
+```powershell
+Set-Location app
+npm install
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`. The fleet should show the eight API-served
+synthetic machines, “Demo data,” the active template/Lyzr mode, and the API's
+current simulation day. At the start of a reset demo, each machine says it is
+learning its normal. Use the Demo controls to advance days; inject a fault
+before stepping if demonstrating the alert. The API's seed-2026 demo behavior
+and its nuisance alert are documented in `DEMO_SCRIPT.md`.
+
+Run the app tests and production build from `app`:
+
+```powershell
+npm test
+npm run build
+```
+
+### Phase 4c glossary additions
+
+- **React**: a JavaScript library used here to draw the interactive screens.
+- **TypeScript**: JavaScript with checked data types, used to keep API response
+  fields consistent between the client and the UI.
+- **Vite**: the development server and production bundler for the app.
+- **SVG chart**: a small vector drawing in the page; here it plots the API's
+  health-score history, threshold, and alert points without a chart library.
+- **Service worker**: a browser script that caches the app shell and static
+  files; it cannot make the API work offline.
+- **Empty state**: an explicit message shown when the API has no records,
+  rather than a made-up value.
+- **Responsive layout**: page styling that rearranges content for narrow
+  phones as well as desktop screens.
