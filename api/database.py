@@ -42,6 +42,7 @@ class SQLiteStore:
                     score REAL,
                     alert_line REAL NOT NULL,
                     alerted INTEGER NOT NULL,
+                    bpfo_log_energy REAL,
                     created_at TEXT NOT NULL,
                     PRIMARY KEY (machine_id, day)
                 );
@@ -61,8 +62,31 @@ class SQLiteStore:
                     status TEXT NOT NULL CHECK (
                         status IN ('pending', 'approved', 'declined')
                     ),
+                    language TEXT NOT NULL DEFAULT 'en',
+                    mode TEXT NOT NULL DEFAULT 'template',
+                    likely_fault TEXT NOT NULL DEFAULT '',
+                    repair_window TEXT,
+                    diagnosis_json TEXT NOT NULL DEFAULT '{}',
                     created_at TEXT NOT NULL,
                     decided_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS demo_schedules (
+                    machine_id TEXT PRIMARY KEY REFERENCES machines(machine_id),
+                    idle_window TEXT NOT NULL,
+                    data_label TEXT NOT NULL CHECK (
+                        data_label = 'demo schedule data'
+                    ),
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS repair_plans (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    advisory_id INTEGER NOT NULL UNIQUE REFERENCES advisories(id),
+                    machine_id TEXT NOT NULL REFERENCES machines(machine_id),
+                    repair_window TEXT,
+                    data_label TEXT NOT NULL CHECK (
+                        data_label = 'demo schedule data'
+                    ),
+                    created_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS repair_log (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -78,6 +102,38 @@ class SQLiteStore:
                     created_at TEXT NOT NULL
                 );
                 """
+            )
+            self._ensure_column(
+                "health_history", "bpfo_log_energy", "REAL"
+            )
+            self._ensure_column(
+                "advisories", "language", "TEXT NOT NULL DEFAULT 'en'"
+            )
+            self._ensure_column(
+                "advisories", "mode", "TEXT NOT NULL DEFAULT 'template'"
+            )
+            self._ensure_column(
+                "advisories", "likely_fault", "TEXT NOT NULL DEFAULT ''"
+            )
+            self._ensure_column(
+                "advisories", "repair_window", "TEXT"
+            )
+            self._ensure_column(
+                "advisories", "diagnosis_json", "TEXT NOT NULL DEFAULT '{}'"
+            )
+
+    def _ensure_column(self, table: str, column: str, declaration: str) -> None:
+        columns = {
+            str(row["name"])
+            for row in self._connection.execute(
+                "PRAGMA table_info({0})".format(table)
+            ).fetchall()
+        }
+        if column not in columns:
+            self._connection.execute(
+                "ALTER TABLE {0} ADD COLUMN {1} {2}".format(
+                    table, column, declaration
+                )
             )
 
     def close(self) -> None:
@@ -138,8 +194,9 @@ class SQLiteStore:
                 self._connection.execute(
                     """
                     INSERT INTO health_history
-                        (machine_id, day, score, alert_line, alerted, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                        (machine_id, day, score, alert_line, alerted,
+                         bpfo_log_energy, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         result.machine_id,
@@ -147,6 +204,7 @@ class SQLiteStore:
                         result.score,
                         result.alert_line,
                         int(result.alerted),
+                        result.bpfo_log_energy,
                         created_at,
                     ),
                 )
@@ -169,36 +227,19 @@ class SQLiteStore:
                     (result.machine_id, result.day, result.score, created_at),
                 )
                 alert_id = int(alert_cursor.lastrowid)
-                message = (
-                    "Demo data: {0}'s vibration score crossed the alert line. "
-                    "This is a synthetic advisory; the owner decides whether to "
-                    "inspect. No repair time is supplied."
-                ).format(result.machine_id)
-                advisory_cursor = self._connection.execute(
-                    """
-                    INSERT INTO advisories
-                        (alert_id, machine_id, message, status, created_at)
-                    VALUES (?, ?, ?, 'pending', ?)
-                    """,
-                    (alert_id, result.machine_id, message, created_at),
-                )
-                advisory_id = int(advisory_cursor.lastrowid)
-                details = {
-                    "advisory_id": advisory_id,
-                    "alert_id": alert_id,
-                    "day": result.day,
-                    "score": result.score,
-                }
                 self._append_audit(
                     self._connection,
-                    "advisory_proposed",
+                    "alert_detected",
                     result.machine_id,
-                    details,
+                    {
+                        "alert_id": alert_id,
+                        "day": result.day,
+                        "score": result.score,
+                    },
                 )
                 created_alerts.append(
                     {
                         "alert_id": alert_id,
-                        "advisory_id": advisory_id,
                         "machine_id": result.machine_id,
                         "day": result.day,
                         "score": result.score,
@@ -211,7 +252,8 @@ class SQLiteStore:
         with self._lock:
             rows = self._connection.execute(
                 """
-                SELECT machine_id, day, score, alert_line, alerted, created_at
+                SELECT machine_id, day, score, alert_line, alerted,
+                       bpfo_log_energy, created_at
                 FROM health_history
                 WHERE machine_id = ?
                 ORDER BY day
@@ -228,20 +270,194 @@ class SQLiteStore:
             rows = self._connection.execute(
                 """
                 SELECT a.id AS alert_id, a.machine_id, a.day, a.score,
-                       a.created_at, v.id AS advisory_id, v.status AS advisory_status
+                       a.created_at, v.id AS advisory_id,
+                       v.status AS advisory_status
                 FROM alerts a
-                JOIN advisories v ON v.alert_id = a.id
+                LEFT JOIN advisories v ON v.alert_id = a.id
                 ORDER BY a.id
                 """
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def latest_alert(self, machine_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._connection.execute(
+                """
+                SELECT id AS alert_id, machine_id, day, score, created_at
+                FROM alerts
+                WHERE machine_id = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (machine_id,),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def latest_machine_health(self, machine_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._connection.execute(
+                """
+                SELECT machine_id, day, score, alert_line, alerted,
+                       bpfo_log_energy, created_at
+                FROM health_history
+                WHERE machine_id = ?
+                ORDER BY day DESC
+                LIMIT 1
+                """,
+                (machine_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        result["alerted"] = bool(result["alerted"])
+        return result
+
+    def set_demo_schedule(
+        self, machine_id: str, idle_window: str
+    ) -> dict[str, Any]:
+        timestamp = _utc_timestamp()
+        with self._lock, self._connection:
+            self._connection.execute(
+                """
+                INSERT INTO demo_schedules
+                    (machine_id, idle_window, data_label, updated_at)
+                VALUES (?, ?, 'demo schedule data', ?)
+                ON CONFLICT(machine_id) DO UPDATE SET
+                    idle_window = excluded.idle_window,
+                    data_label = excluded.data_label,
+                    updated_at = excluded.updated_at
+                """,
+                (machine_id, idle_window, timestamp),
+            )
+            self._append_audit(
+                self._connection,
+                "demo_schedule_saved",
+                machine_id,
+                {
+                    "data_label": "demo schedule data",
+                    "idle_window": idle_window,
+                },
+            )
+        return {
+            "machine_id": machine_id,
+            "idle_window": idle_window,
+            "data_label": "demo schedule data",
+            "updated_at": timestamp,
+        }
+
+    def demo_schedule(self, machine_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._connection.execute(
+                """
+                SELECT machine_id, idle_window, data_label, updated_at
+                FROM demo_schedules
+                WHERE machine_id = ?
+                """,
+                (machine_id,),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def save_advisory_draft(
+        self,
+        alert_id: int,
+        machine_id: str,
+        message: str,
+        language: str,
+        mode: str,
+        likely_fault: str,
+        repair_window: str | None,
+        diagnosis: dict[str, Any],
+    ) -> dict[str, Any]:
+        timestamp = _utc_timestamp()
+        diagnosis_json = json.dumps(
+            diagnosis, sort_keys=True, allow_nan=False
+        )
+        with self._lock, self._connection:
+            existing = self._connection.execute(
+                """
+                SELECT id, status FROM advisories WHERE alert_id = ?
+                """,
+                (alert_id,),
+            ).fetchone()
+            if existing is None:
+                cursor = self._connection.execute(
+                    """
+                    INSERT INTO advisories
+                        (alert_id, machine_id, message, status, language, mode,
+                         likely_fault, repair_window, diagnosis_json, created_at)
+                    VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        alert_id,
+                        machine_id,
+                        message,
+                        language,
+                        mode,
+                        likely_fault,
+                        repair_window,
+                        diagnosis_json,
+                        timestamp,
+                    ),
+                )
+                advisory_id = int(cursor.lastrowid)
+                event_type = "advisory_proposed"
+            else:
+                if existing["status"] != "pending":
+                    raise ValueError(
+                        "A decided advisory cannot be redrafted."
+                    )
+                advisory_id = int(existing["id"])
+                self._connection.execute(
+                    """
+                    UPDATE advisories
+                    SET message = ?, language = ?, mode = ?, likely_fault = ?,
+                        repair_window = ?, diagnosis_json = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        message,
+                        language,
+                        mode,
+                        likely_fault,
+                        repair_window,
+                        diagnosis_json,
+                        advisory_id,
+                    ),
+                )
+                event_type = "advisory_redrafted"
+
+            self._append_audit(
+                self._connection,
+                event_type,
+                machine_id,
+                {
+                    "advisory_id": advisory_id,
+                    "alert_id": alert_id,
+                    "language": language,
+                    "mode": mode,
+                    "repair_window": repair_window,
+                },
+            )
+            row = self._connection.execute(
+                """
+                SELECT id AS advisory_id, alert_id, machine_id, message, status,
+                       language, mode, likely_fault, repair_window,
+                       diagnosis_json, created_at, decided_at
+                FROM advisories WHERE id = ?
+                """,
+                (advisory_id,),
+            ).fetchone()
+            if row is None:
+                raise RuntimeError("The saved advisory draft could not be loaded.")
+        return dict(row)
 
     def advisory_for_machine(self, machine_id: str) -> dict[str, Any] | None:
         with self._lock:
             row = self._connection.execute(
                 """
                 SELECT id AS advisory_id, alert_id, machine_id, message, status,
-                       created_at, decided_at
+                       language, mode, likely_fault, repair_window,
+                       diagnosis_json, created_at, decided_at
                 FROM advisories
                 WHERE machine_id = ?
                 ORDER BY id DESC
@@ -276,7 +492,8 @@ class SQLiteStore:
             row = self._connection.execute(
                 """
                 SELECT id AS advisory_id, alert_id, machine_id, message, status,
-                       created_at, decided_at
+                       language, mode, likely_fault, repair_window,
+                       diagnosis_json, created_at, decided_at
                 FROM advisories WHERE id = ?
                 """,
                 (advisory_id,),
@@ -284,13 +501,91 @@ class SQLiteStore:
             if row is None:
                 raise RuntimeError("The decided advisory could not be loaded.")
             advisory = dict(row)
+            plan = None
+            if decision == "approved":
+                repair_window = advisory["repair_window"] or None
+                plan_cursor = self._connection.execute(
+                    """
+                    INSERT INTO repair_plans
+                        (advisory_id, machine_id, repair_window, data_label,
+                         created_at)
+                    VALUES (?, ?, ?, 'demo schedule data', ?)
+                    """,
+                    (
+                        advisory_id,
+                        advisory["machine_id"],
+                        repair_window,
+                        timestamp,
+                    ),
+                )
+                plan = {
+                    "plan_id": int(plan_cursor.lastrowid),
+                    "advisory_id": advisory_id,
+                    "machine_id": advisory["machine_id"],
+                    "repair_window": repair_window,
+                    "data_label": "demo schedule data",
+                    "status": "owner-approved",
+                    "created_at": timestamp,
+                }
             self._append_audit(
                 self._connection,
                 "owner_{0}".format(decision),
                 str(advisory["machine_id"]),
                 {"advisory_id": advisory_id},
             )
+            if plan is not None:
+                self._append_audit(
+                    self._connection,
+                    "repair_plan_created",
+                    str(advisory["machine_id"]),
+                    {
+                        "advisory_id": advisory_id,
+                        "plan_id": plan["plan_id"],
+                        "data_label": "demo schedule data",
+                    },
+                )
+            advisory["plan"] = plan
         return advisory
+
+    def record_advisory_later(self, advisory_id: int) -> dict[str, Any]:
+        with self._lock, self._connection:
+            row = self._connection.execute(
+                """
+                SELECT id AS advisory_id, alert_id, machine_id, message, status,
+                       language, mode, likely_fault, repair_window,
+                       diagnosis_json, created_at, decided_at
+                FROM advisories
+                WHERE id = ?
+                """,
+                (advisory_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(advisory_id)
+            if row["status"] != "pending":
+                raise ValueError("Only a pending advisory can be deferred.")
+            advisory = dict(row)
+            self._append_audit(
+                self._connection,
+                "owner_later",
+                str(advisory["machine_id"]),
+                {"advisory_id": advisory_id, "status_remains": "pending"},
+            )
+        return advisory
+
+    def list_repair_plans(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT id AS plan_id, advisory_id, machine_id, repair_window,
+                       data_label, created_at
+                FROM repair_plans
+                ORDER BY id
+                """
+            ).fetchall()
+        plans = [dict(row) for row in rows]
+        for plan in plans:
+            plan["status"] = "owner-approved"
+        return plans
 
     def append_owner_action(
         self, machine_id: str, event_type: str, details: dict[str, Any]
@@ -391,6 +686,7 @@ class SQLiteStore:
 
     def reset_simulation(self, seed: int) -> None:
         with self._lock, self._connection:
+            self._connection.execute("DELETE FROM repair_plans")
             self._connection.execute("DELETE FROM advisories")
             self._connection.execute("DELETE FROM alerts")
             self._connection.execute("DELETE FROM health_history")

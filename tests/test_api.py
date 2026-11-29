@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from api.demo import DemoRuntime
 from api.main import create_app
+from agents.lyzr import LyzrClient
 from ml.scoring import BASELINE_WINDOWS
 from simulator.generate import OuterRaceFaultInjector
 
@@ -11,7 +12,9 @@ from simulator.generate import OuterRaceFaultInjector
 @pytest.fixture(scope="module")
 def api_context(tmp_path_factory):
     database_path = tmp_path_factory.mktemp("dhwani-api") / "test.sqlite3"
-    app = create_app(database_path)
+    app = create_app(
+        database_path, lyzr_client_factory=lambda: LyzrClient(None, None)
+    )
     with TestClient(app) as client:
         yield client, app.state.runtime
 
@@ -96,7 +99,9 @@ def test_api_alerts_require_two_consecutive_scores_and_create_audit_proposal(
     assert history[-1]["alerted"] is True
     advisory = client.get(f"/api/machines/{machine_id}/advisory").json()["advisory"]
     assert advisory["status"] == "pending"
-    assert "Demo data:" in advisory["message"]
+    assert "demo schedule data" in advisory["message"]
+    assert advisory["mode_label"] == "Mode: template"
+    assert advisory["diagnosis"]["evidence_strength"] == "weak"
     audit_types = {
         event["event_type"]
         for event in client.get("/api/audit-log").json()["events"]
@@ -120,6 +125,8 @@ def test_owner_actions_and_repair_log_are_audited_without_machine_control(
     assert decision.status_code == 200
     assert decision.json()["production_control"] == "none"
     assert decision.json()["advisory"]["status"] == "approved"
+    assert decision.json()["plan"]["data_label"] == "demo schedule data"
+    assert decision.json()["plan"]["repair_window"] is None
     other_machine_id = runtime.served_machine_ids[1]
     other_advisory = client.get(
         f"/api/machines/{other_machine_id}/advisory"
@@ -129,6 +136,7 @@ def test_owner_actions_and_repair_log_are_audited_without_machine_control(
     )
     assert declined.status_code == 200
     assert declined.json()["advisory"]["status"] == "declined"
+    assert declined.json()["plan"] is None
     assert (
         client.post(f"/api/machines/{machine_id}/sounds-odd").status_code == 201
     )
@@ -210,7 +218,8 @@ def test_reset_replays_the_same_seed_and_preserves_audit_history(api_context):
 
 def test_restart_restores_saved_day_and_sensor_injection(tmp_path):
     database_path = tmp_path / "restart.sqlite3"
-    first_app = create_app(database_path)
+    offline_lyzr = lambda: LyzrClient(None, None)
+    first_app = create_app(database_path, lyzr_client_factory=offline_lyzr)
     with TestClient(first_app) as first_client:
         runtime = first_app.state.runtime
         machine_id = runtime.served_machine_ids[0]
@@ -222,7 +231,7 @@ def test_restart_restores_saved_day_and_sensor_injection(tmp_path):
             assert first_client.post("/api/simulation/step").status_code == 200
         assert runtime.day == BASELINE_WINDOWS + 1
 
-    restarted_app = create_app(database_path)
+    restarted_app = create_app(database_path, lyzr_client_factory=offline_lyzr)
     with TestClient(restarted_app) as restarted_client:
         restarted_runtime = restarted_app.state.runtime
         assert restarted_runtime.day == BASELINE_WINDOWS + 1
@@ -252,3 +261,43 @@ def test_api_rejects_calibration_machine_and_steps_past_simulation_end(api_conte
     for _ in range(60):
         assert client.post("/api/simulation/step").status_code == 200
     assert client.post("/api/simulation/step").status_code == 409
+
+
+def test_agent_api_supports_schedule_language_later_and_mode(
+    api_context, monkeypatch
+):
+    client, runtime = api_context
+    _cause_deterministic_alerts(client, runtime, monkeypatch)
+    machine_id = runtime.served_machine_ids[0]
+
+    mode = client.get("/api/agents/mode").json()
+    assert mode["mode_label"] in {"Mode: template", "Mode: Lyzr"}
+    assert mode["mode"] in {"template", "Lyzr"}
+
+    schedule = client.post(
+        f"/api/machines/{machine_id}/demo-schedule",
+        json={"idle_window": "Sunday 2 to 6 pm"},
+    )
+    assert schedule.status_code == 201
+    assert schedule.json()["schedule"]["data_label"] == "demo schedule data"
+
+    drafted = client.post(
+        f"/api/machines/{machine_id}/advisory/draft",
+        json={"language": "kn"},
+    )
+    assert drafted.status_code == 200
+    advisory = drafted.json()["advisory"]
+    assert advisory["language"] == "kn"
+    assert advisory["mode_label"] in {"Mode: template", "Mode: Lyzr"}
+    assert "Sunday 2 to 6 pm" in advisory["message"]
+    assert advisory["diagnosis"]["supporting_feature"]["value"] is not None
+
+    later = client.post(f"/api/advisories/{advisory['advisory_id']}/later")
+    assert later.status_code == 200
+    assert later.json()["advisory"]["status"] == "pending"
+    assert later.json()["plan"] is None
+    assert client.get("/api/plans").json()["plans"] == []
+    assert "owner_later" in {
+        event["event_type"]
+        for event in client.get("/api/audit-log").json()["events"]
+    }

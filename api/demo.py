@@ -7,7 +7,12 @@ from pathlib import Path
 import numpy as np
 
 from ml.evaluate import build_training_windows, fit_load_states
-from ml.features import FEATURE_COUNT, estimate_shaft_hz, extract_features
+from ml.features import (
+    FEATURE_COUNT,
+    FEATURE_NAMES,
+    estimate_shaft_hz,
+    extract_features,
+)
 from ml.scoring import (
     ALERT_LINE,
     BASELINE_LAG,
@@ -66,6 +71,7 @@ class HealthWindow:
     score: float | None
     alert_line: float
     alerted: bool
+    bpfo_log_energy: float
 
 
 def _load_calibrated_threshold(seed: int) -> float:
@@ -105,6 +111,9 @@ class DemoRuntime:
     def __init__(self) -> None:
         self.seed = DEMO_SEED
         self.threshold = _load_calibrated_threshold(self.seed)
+        self._bpfo_feature_index = FEATURE_NAMES.index(
+            "log_bpfo_envelope_energy"
+        )
 
         # The API uses sensor windows only; hidden simulator metadata stays internal.
         fleet = generate_fleet(self.seed, include_generated_faults=False)
@@ -308,6 +317,7 @@ class DemoRuntime:
                     score=score,
                     alert_line=ALERT_LINE,
                     alerted=alerted,
+                    bpfo_log_energy=float(features[self._bpfo_feature_index]),
                 )
             )
 

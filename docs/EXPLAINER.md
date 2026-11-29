@@ -304,6 +304,18 @@ The routes are `GET /api/machines`, `GET /api/machines/{id}/health`,
 `GET /api/audit-log`. `GET /api/health` reports the seed, split sizes, model
 threshold, and current simulation day.
 
+Phase 4b adds:
+
+- `GET /api/agents/mode`
+- `POST /api/machines/{id}/advisory/draft`
+- `POST /api/advisories/{id}/later`
+- `GET /api/machines/{id}/demo-schedule`
+- `POST /api/machines/{id}/demo-schedule`
+- `GET /api/plans`
+
+The schedule write endpoint accepts only an explicitly entered idle-window
+string and always labels it `demo schedule data`.
+
 ### Phase 4a files
 
 - `api/__init__.py`: marks the API package for Python imports.
@@ -363,3 +375,107 @@ convergence warning during startup; this phase does not retune the model.
   it for health history and audit records.
 - **Audit log**: a time-stamped history of proposals and owner actions that is
   retained when the demo simulation is reset.
+
+## Phase 4b — Owner-gated agents
+
+Phase 4b adds five plain-Python agents that read or record API data; none
+controls a machine. `Sentinel` reads the persisted health score and alerts.
+`Diagnostician` reports the exact cautious label **“likely bearing-related
+change (outer-race pattern)”**, the stored log envelope-energy feature at BPFO
+harmonics, and its difference from that machine's own first-14-day feature
+baseline when that feature rises above its baseline. If the feature is missing
+or does not rise, it says a bearing cause is not supported. In either case,
+the evidence is explicitly marked weak: one feature is not a confirmed bearing
+diagnosis. Existing rows without the new feature value are reported as
+unavailable rather than filled with invented evidence.
+
+`Planner` reads an idle window only after it has been entered through the API.
+It stores the value as **demo schedule data**. If no schedule was entered, it
+says so instead of guessing. `Dispatcher` drafts English, Kannada, or Hindi
+messages. A draft stays pending; `Later` records an audit event and leaves it
+pending, while only the owner's `Yes, plan it` approval creates a repair-plan
+record. Approval does not dispatch a worker or control a machine. Proposals,
+redrafts, schedule entries, deferrals, approvals, and declines are timestamped
+in SQLite's append-only audit log.
+
+`Learner` records “sounds odd” taps and owner-entered repair outcomes only.
+It intentionally does **not** update model parameters, features, scores, or
+thresholds, so the evaluated Phase 2 scoring system remains unchanged.
+
+The optional `LyzrClient` uses only the Lyzr Agent Studio REST endpoint. The
+API reads `LYZR_API_KEY` and `LYZR_AGENT_ID` from the ignored root `.env`; if
+either is absent, it uses the local templates. Lyzr receives only the health
+score, likely-fault label, repair-window text, and language (plus a fixed
+session identifier). It never receives raw vibration samples or feature
+vectors. The reply is checked against the numbers in those approved inputs;
+an unsupported number or failed request falls back to the fixed template.
+`/api/agents/mode` and each draft report `Mode: template` or `Mode: Lyzr`.
+
+### Phase 4b files
+
+- `agents/__init__.py`: marks the agent modules as a Python package.
+- `agents/sentinel.py`: reads the latest persisted score and alert.
+- `agents/diagnostician.py`: explains the stored BPFO feature against the
+  machine's own baseline and always discloses weak evidence.
+- `agents/planner.py`: reads the machine's explicitly stored demo idle window;
+  it does not invent a schedule.
+- `agents/dispatcher.py`: formats localized owner messages, persists each
+  pending proposal or redraft, and delegates optional wording to Lyzr.
+- `agents/learner.py`: records owner taps and repair notes without adapting
+  the model or thresholds.
+- `agents/lyzr.py`: makes the optional REST call and rejects replies containing
+  unsupported numeric values or additions such as invented prices, mechanics,
+  parts, distances, or changed repair-window text.
+- `.env.example`: shows the two optional Lyzr variable names with empty values;
+  copy it to `.env` and add keys locally. The real `.env` is ignored.
+- `api/database.py`: stores BPFO feature values, demo schedules, localized
+  drafts, owner decisions, approved repair plans, and audit events. It
+  migrates prior SQLite files when adding fields.
+- `api/demo.py`: writes the already-extracted BPFO log-energy value alongside
+  each stored score; no Phase 2 scoring rule is changed.
+- `api/main.py`: exposes agent mode, localized draft, demo-schedule, plan,
+  and owner deferral routes, and connects agent modules to the API.
+- `tests/test_agents.py`: tests cautious diagnosis, stored schedules, the
+  approval gate, localization, mocked Lyzr requests, numeric fallback,
+  learner isolation, and the lack of machine-control routes.
+- `tests/test_api.py`: checks the agent routes through FastAPI and confirms a
+  deferral leaves the proposal pending without creating a plan.
+- `requirements.txt`: adds `python-dotenv` for optional local `.env` loading.
+- `docs/DEMO_SCRIPT.md`: gives the exact seed, steps, API clicks, and measured
+  alert outcomes for the three-minute presentation.
+
+### Run and verify Phase 4b
+
+```powershell
+python -m pip install -r requirements.txt
+python -m uvicorn api.main:app --reload
+```
+
+Use `http://127.0.0.1:8000/docs` to try the agent endpoints. To run every
+simulator, ML, API, and agent test:
+
+```powershell
+python -m pytest -q
+```
+
+The fixed synthetic demo is documented in
+[`DEMO_SCRIPT.md`](./DEMO_SCRIPT.md). For seed 2026 with Machine 01's input
+changed before day 1, the full runtime alerts for Machine 01 on day 19 and
+also for unmodified Machine 10 on day 41. The short demo stops on day 19, so
+only the first alert appears; continuing farther reveals the second nuisance
+alert. This is a simulator demonstration, not field validation.
+
+### Phase 4b glossary additions
+
+- **Agent**: a small program with one named job; these agents read stored API
+  records or save owner input rather than controlling equipment.
+- **Weak evidence**: a feature pattern that can support an alert explanation
+  but is not enough to confirm the physical cause.
+- **Demo schedule data**: an idle window explicitly entered for the prototype;
+  it is not a verified maintenance schedule.
+- **Owner approval gate**: the rule that creates a plan only after the owner
+  approves a pending proposal.
+- **REST API**: a web request/response interface; the optional Lyzr connection
+  sends a small JSON message and receives text.
+- **Lyzr mode**: the mode label indicates whether a draft came from the
+  configured Lyzr REST call or the local fixed template.
