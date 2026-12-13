@@ -338,7 +338,8 @@ function App() {
         />
         <footer className="footer-note">
           Owner decides. Dhwani records a plan only after approval; it never
-          controls or stops a machine.
+          controls or stops a machine. On free hosting, the demo resets on
+          restart.
         </footer>
       </main>
     </div>

@@ -8,6 +8,7 @@ from typing import Any, Callable, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
@@ -20,6 +21,7 @@ from api.demo import DEMO_SEED, DemoRuntime
 from ml.scoring import ALERT_LINE
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parent / "dhwani.sqlite3"
+APP_DIST_PATH = Path(__file__).resolve().parents[1] / "app" / "dist"
 
 
 class FaultInjectionRequest(BaseModel):
@@ -372,6 +374,13 @@ def create_app(
             "data_label": "demo data",
             "events": get_store(request).list_audit_log(limit),
         }
+
+    if APP_DIST_PATH.is_dir():
+        app.mount(
+            "/",
+            StaticFiles(directory=str(APP_DIST_PATH), html=True),
+            name="frontend",
+        )
 
     return app
 

@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+import api.main as api_main
 from api.demo import DemoRuntime
 from api.main import create_app
 from agents.lyzr import LyzrClient
@@ -58,6 +59,19 @@ def _assert_label_free(payload) -> None:
     elif isinstance(payload, list):
         for value in payload:
             _assert_label_free(value)
+
+
+def test_app_dist_is_served_at_root_without_changing_api_routes(tmp_path, monkeypatch):
+    (tmp_path / "index.html").write_text(
+        "<main>Dhwani app shell</main>", encoding="utf-8"
+    )
+    monkeypatch.setattr(api_main, "APP_DIST_PATH", tmp_path)
+    app = create_app(":memory:")
+
+    client = TestClient(app)
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "Dhwani app shell" in page.text
 
 
 def test_health_and_machines_use_the_fixed_held_out_demo_split(api_context):
