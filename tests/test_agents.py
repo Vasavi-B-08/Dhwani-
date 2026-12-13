@@ -21,7 +21,7 @@ from ml.scoring import BASELINE_WINDOWS
 
 
 def _store_with_alert(
-    machine_id: str = "Demo Loom 1", alert_feature: float = 3.5
+    machine_id: str = "Demo Pump 1", alert_feature: float = 3.5
 ) -> SQLiteStore:
     store = SQLiteStore(":memory:")
     store.register_machines((machine_id,))
@@ -58,8 +58,8 @@ def test_sentinel_and_diagnostician_read_persisted_evidence_cautiously():
     sentinel = Sentinel(store)
     diagnostician = Diagnostician(store)
 
-    snapshot = sentinel.inspect("Demo Loom 1")
-    diagnosis = diagnostician.diagnose("Demo Loom 1")
+    snapshot = sentinel.inspect("Demo Pump 1")
+    diagnosis = diagnostician.diagnose("Demo Pump 1")
 
     assert snapshot["alert_present"] is True
     assert snapshot["health"]["score"] == 1.25
@@ -74,7 +74,7 @@ def test_sentinel_and_diagnostician_read_persisted_evidence_cautiously():
 
 def test_diagnostician_does_not_label_a_pattern_without_bpfo_rise():
     store = _store_with_alert(alert_feature=2.0)
-    diagnosis = Diagnostician(store).diagnose("Demo Loom 1")
+    diagnosis = Diagnostician(store).diagnose("Demo Pump 1")
 
     assert diagnosis["likely_fault"] != LIKELY_FAULT_LABEL
     assert diagnosis["supporting_feature"]["change_from_baseline"] == 0.0
@@ -86,13 +86,13 @@ def test_planner_uses_only_a_stored_demo_schedule():
     store = _store_with_alert()
     planner = Planner(store)
 
-    missing = planner.propose_window("Demo Loom 1")
+    missing = planner.propose_window("Demo Pump 1")
     assert missing["repair_window"] is None
     assert missing["display_text"] == NO_DEMO_WINDOW
     assert store.set_demo_schedule(
-        "Demo Loom 1", "Sunday 2 to 6 pm"
+        "Demo Pump 1", "Sunday 2 to 6 pm"
     )["data_label"] == "demo schedule data"
-    proposal = planner.propose_window("Demo Loom 1")
+    proposal = planner.propose_window("Demo Pump 1")
 
     assert proposal["repair_window"] == "Sunday 2 to 6 pm"
     assert proposal["data_label"] == "demo schedule data"
@@ -102,9 +102,9 @@ def test_planner_uses_only_a_stored_demo_schedule():
 
 def test_dispatcher_proposal_is_not_a_plan_until_owner_approves():
     store = _store_with_alert()
-    store.set_demo_schedule("Demo Loom 1", "Sunday 2 to 6 pm")
+    store.set_demo_schedule("Demo Pump 1", "Sunday 2 to 6 pm")
     dispatcher = Dispatcher(store)
-    draft = dispatcher.draft_for_machine("Demo Loom 1", "en")
+    draft = dispatcher.draft_for_machine("Demo Pump 1", "en")
 
     assert draft["status"] == "pending"
     assert draft["mode_label"] == "Mode: template"
@@ -124,7 +124,7 @@ def test_dispatcher_proposal_is_not_a_plan_until_owner_approves():
         event["event_type"] for event in store.list_audit_log(100)
     }
 
-    store.set_demo_schedule("Demo Loom 1", "Monday 3 to 5 pm")
+    store.set_demo_schedule("Demo Pump 1", "Monday 3 to 5 pm")
     approved = store.decide_advisory(draft["advisory_id"], "approved")
 
     assert approved["status"] == "approved"
@@ -137,17 +137,23 @@ def test_dispatcher_proposal_is_not_a_plan_until_owner_approves():
 
 
 def test_dispatcher_has_english_kannada_and_hindi_fixed_templates():
-    store = _store_with_alert()
+    store = _store_with_alert(machine_id="Machine 01")
     dispatcher = Dispatcher(store)
 
-    english = dispatcher.draft_for_machine("Demo Loom 1", "en")
-    kannada = dispatcher.draft_for_machine("Demo Loom 1", "kn")
-    hindi = dispatcher.draft_for_machine("Demo Loom 1", "hi")
+    english = dispatcher.draft_for_machine("Machine 01", "en")
+    kannada = dispatcher.draft_for_machine("Machine 01", "kn")
+    hindi = dispatcher.draft_for_machine("Machine 01", "hi")
 
     assert "Health score: 1.250" in english["message"]
+    assert "Pump 01" in english["message"]
+    assert "Pump 01" in kannada["message"]
+    assert "Pump 01" in hindi["message"]
     assert "ಆರೋಗ್ಯ ಸ್ಕೋರ್: 1.250" in kannada["message"]
     assert "हेल्थ स्कोर: 1.250" in hindi["message"]
-    assert all(item["mode_label"] == "Mode: template" for item in (english, kannada, hindi))
+    assert all(
+        item["mode_label"] == "Mode: template"
+        for item in (english, kannada, hindi)
+    )
     store.close()
 
 
@@ -260,17 +266,17 @@ def test_lyzr_rejects_unlabelled_mechanic_claims():
 def test_learner_only_records_owner_input_and_does_not_change_scores():
     store = _store_with_alert()
     learner = Learner(store)
-    score_before = store.latest_machine_health("Demo Loom 1")["score"]
+    score_before = store.latest_machine_health("Demo Pump 1")["score"]
 
-    odd = learner.record_sounds_odd("Demo Loom 1")
+    odd = learner.record_sounds_odd("Demo Pump 1")
     repair = learner.record_repair_outcome(
-        "Demo Loom 1", "Owner-reported bearing inspection completed"
+        "Demo Pump 1", "Owner-reported bearing inspection completed"
     )
 
     assert odd["recorded"] is True
     assert odd["model_updated"] is False
     assert repair["model_updated"] is False
-    assert store.latest_machine_health("Demo Loom 1")["score"] == score_before
+    assert store.latest_machine_health("Demo Pump 1")["score"] == score_before
     assert {
         event["event_type"] for event in store.list_audit_log(100)
     } >= {"owner_sounds_odd", "repair_logged"}

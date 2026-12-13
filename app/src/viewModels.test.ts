@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   emptyStateMessage,
+  displayMachineName,
   learningMessage,
   machineStatus,
   mapChartData,
@@ -8,6 +9,11 @@ import {
 import type { Machine } from "./types";
 
 describe("app view models", () => {
+  it("uses pump wording for demo machine IDs without changing their API IDs", () => {
+    expect(displayMachineName("Machine 01")).toBe("Pump 01");
+    expect(displayMachineName("unknown")).toBe("unknown");
+  });
+
   it("maps score points, alert markers, and the API alert line", () => {
     expect(
       mapChartData([

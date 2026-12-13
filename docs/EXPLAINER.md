@@ -23,7 +23,7 @@ The simulated bearing has eight rolling elements, a ball-to-pitch-diameter
 ratio of 0.25, and a zero-degree contact angle. That geometry makes BPFO three
 times shaft speed. Light and heavy modes use shaft speeds of 18 Hz and 24 Hz.
 The impact ring-down is centered at 700 Hz. These are chosen simulation
-parameters, not measurements of a particular loom or bearing.
+parameters, not measurements of a particular pump or bearing.
 
 Each machine has a distinct seeded baseline and broadband noise level. Windows
 also include shaft harmonics and a varying, non-fault periodic modulation near
@@ -459,9 +459,9 @@ python -m pytest -q
 ```
 
 The fixed synthetic demo is documented in
-[`DEMO_SCRIPT.md`](./DEMO_SCRIPT.md). For seed 2026 with Machine 01's input
-changed before day 1, the full runtime alerts for Machine 01 on day 19 and
-also for unmodified Machine 10 on day 41. The short demo stops on day 19, so
+[`DEMO_SCRIPT.md`](./DEMO_SCRIPT.md). For seed 2026 with Pump 01's input
+changed before day 1, the full runtime alerts for Pump 01 on day 19 and
+also for unmodified Pump 10 on day 41. The short demo stops on day 19, so
 only the first alert appears; continuing farther reveals the second nuisance
 alert. This is a simulator demonstration, not field validation.
 
@@ -479,6 +479,14 @@ alert. This is a simulator demonstration, not field validation.
   sends a small JSON message and receives text.
 - **Lyzr mode**: the mode label indicates whether a draft came from the
   configured Lyzr REST call or the local fixed template.
+
+### Pump demo naming
+
+The simulation and API retain their existing internal identifiers (for
+example, `Machine 01`) to avoid changing runtime or scoring behavior. The
+owner-facing app and localized fixed-template advisories display these as
+`Pump 01`. This is presentation wording only; it does not rename sensor data,
+alter records, or change any Phase 2 result.
 
 ## Phase 4c — Mobile-first app
 
@@ -517,7 +525,8 @@ or fabricate live API responses.
 - `app/src/types.ts`: describes the API response shapes used by the UI.
 - `app/src/api.ts`: calls only existing API routes and reports HTTP errors.
 - `app/src/viewModels.ts`: maps API values into learning states, statuses,
-  chart points, and empty-state messages.
+  chart points, empty-state messages, and pump-facing display names while
+  retaining the API's internal machine IDs.
 - `app/src/App.tsx`: implements fleet cards, detail/chart/advisory, language
   selection, approval, feedback, repair and audit logs, and demo controls.
 - `app/src/styles.css`: mobile-first dark theme, accessible focus treatment,
@@ -530,7 +539,7 @@ or fabricate live API responses.
   endpoint.
 - `docs/screenshots/fleet.png`, `docs/screenshots/detail.png`, and
   `docs/screenshots/advisory.png`: browser captures of the synthetic demo
-  screens at a 360-pixel viewport, using seed 2026 after Machine 01's injected
+  screens at a 360-pixel viewport, using seed 2026 after Pump 01's injected
   fault produced an alert on day 19.
 
 ### Run and verify Phase 4c

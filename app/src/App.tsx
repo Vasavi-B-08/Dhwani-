@@ -11,6 +11,7 @@ import type {
   RepairEntry,
 } from "./types";
 import {
+  displayMachineName,
   emptyStateMessage,
   learningMessage,
   machineStatus,
@@ -260,7 +261,7 @@ function App() {
               {screen === "fleet"
                 ? "Your machines"
                 : screen === "machine"
-                  ? selectedId || "Machine detail"
+                  ? (selectedId && displayMachineName(selectedId)) || "Machine detail"
                   : "Activity log"}
             </h1>
           </div>
@@ -371,7 +372,7 @@ function FleetScreen({
             className={`machine-card status-${status}`}
             key={machine.machine_id}
             onClick={() => onSelect(machine.machine_id)}
-            aria-label={`Open ${machine.machine_id}, ${status}`}
+            aria-label={`Open ${displayMachineName(machine.machine_id)}, ${status}`}
           >
             <span className="card-topline">
               <span className={`status-tag ${status}`}>
@@ -382,7 +383,9 @@ function FleetScreen({
                 ↗
               </span>
             </span>
-            <strong className="machine-name">{machine.machine_id}</strong>
+            <strong className="machine-name">
+              {displayMachineName(machine.machine_id)}
+            </strong>
             {learning ? (
               <span className="machine-learning">{learning}</span>
             ) : (
@@ -744,7 +747,7 @@ function LogsPanel({
           title="Audit log"
           items={audit.map((entry) => ({
             id: String(entry.id),
-            label: `${entry.machine_id ?? "Demo"} · ${humanize(entry.event_type)}`,
+            label: `${entry.machine_id ? displayMachineName(entry.machine_id) : "Demo"} · ${humanize(entry.event_type)}`,
             meta: formatTimestamp(entry.created_at),
           }))}
         />
@@ -835,7 +838,7 @@ function DemoControls({
           >
             {machines.map((machine) => (
               <option key={machine.machine_id} value={machine.machine_id}>
-                {machine.machine_id}
+                {displayMachineName(machine.machine_id)}
               </option>
             ))}
           </select>

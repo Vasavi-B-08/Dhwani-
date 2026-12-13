@@ -39,6 +39,12 @@ TEMPLATES = {
 }
 
 
+def _display_machine_name(machine_id: str) -> str:
+    if machine_id.startswith("Machine "):
+        return "Pump " + machine_id.removeprefix("Machine ")
+    return machine_id
+
+
 class Dispatcher:
     """Create a pending proposal; only an owner decision creates a plan."""
 
@@ -92,7 +98,7 @@ class Dispatcher:
             else None
         )
         fallback = TEMPLATES[language].format(
-            machine_id=machine_id,
+            machine_id=_display_machine_name(machine_id),
             likely_fault=likely_fault,
             health_score="{0:.3f}".format(score),
             bpfo_value=(

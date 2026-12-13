@@ -2,6 +2,12 @@ import type { ChartDatum, Machine } from "./types";
 
 export type MachineStatus = "learning" | "ok" | "watch" | "alert";
 
+export function displayMachineName(machineId: string): string {
+  return machineId.startsWith("Machine ")
+    ? `Pump ${machineId.slice("Machine ".length)}`
+    : machineId;
+}
+
 export function machineStatus(machine: Machine): MachineStatus {
   if (machine.latest_score === null || machine.latest_day < 15) {
     return "learning";

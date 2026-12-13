@@ -23,22 +23,23 @@ Use the Swagger UI, or run the commands below in a second PowerShell window.
 
 1. **Reset**: click `POST /api/simulation/reset`, then **Execute**.
    The response should show seed 2026 and day 0.
-2. **Enter demo-only schedule data**: click
+2. **Enter demo-only schedule data for Pump 01**: click
    `POST /api/machines/{machine_id}/demo-schedule`, set `machine_id` to
-   `Machine 01`, and submit:
+   the API's internal ID `Machine 01` (shown in the app as Pump 01), and
+   submit:
    `{"idle_window":"Sunday 2 to 6 pm"}`.
    The response labels this value `demo schedule data`; it is not a factual
    maintenance recommendation.
 3. **Inject the demo fault**: click `POST /api/simulation/fault`, submit
-   `{"machine_id":"Machine 01"}`. The response says the changed sensor input
+   `{"machine_id":"Machine 01"}` (Pump 01 in the app). The response says the changed sensor input
    starts on day 15. The scorer receives only the resulting vibration windows.
 4. **Advance the fixed stream**: call `POST /api/simulation/step` **19 times**
    from day 0. The first 14 windows per machine form its baseline. The first
-   alert for this seed and injection appears on day 19 for Machine 01. Its
+   alert for this seed and injection appears on day 19 for Pump 01. Its
    generated normalized score is about **42.178**. The score is a synthetic
    model output, not a probability.
 5. **Show the evidence and localized draft**: call
-   `GET /api/machines/Machine%2001/advisory`, then
+   `GET /api/machines/Machine%2001/advisory` (Pump 01's internal API ID), then
    `POST /api/machines/Machine%2001/advisory/draft` with
    `{"language":"kn"}`. The response shows the fixed likely-bearing-related
    label, the stored BPFO envelope-energy feature and first-14-day baseline,
@@ -71,16 +72,16 @@ Swagger requests.
 
 ## Honest alert outcome
 
-For seed 2026, after injecting the demo fault into Machine 01 before the
+For seed 2026, after injecting the demo fault into Pump 01 before the
 stream starts and advancing the complete 60-day runtime, the alerts are:
 
-| Machine | Day | What the demo did |
+| Pump | Day | What the demo did |
 |---|---:|---|
-| Machine 01 | 19 | Its injected BPFO impacts produced an alert. |
-| Machine 10 | 41 | It alerted without an injected fault; treat this as a synthetic nuisance/false alarm, not proof of damage. |
+| Pump 01 | 19 | Its injected BPFO impacts produced an alert. |
+| Pump 10 | 41 | It alerted without an injected fault; treat this as a synthetic nuisance/false alarm, not proof of damage. |
 
-The three-minute path stops at day 19, so **only Machine 01** has alerted by
-then. If the run continues through day 41, Machine 10 also alerts. The second
+The three-minute path stops at day 19, so **only Pump 01** has alerted by
+then. If the run continues through day 41, Pump 10 also alerts. The second
 alert is deliberately disclosed rather than hidden. The known synthetic
 injector uses BPFO physics, so this demo does not validate field accuracy.
 

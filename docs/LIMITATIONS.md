@@ -4,7 +4,7 @@ These results are an early prototype evaluation. They should not be presented
 as field validation or as a production-ready failure predictor.
 
 1. **Synthetic data only.** Every Phase 2 result comes from the repository's
-   seeded simulator. No real bearing, loom, microphone, or factory data was
+   seeded    simulator. No real bearing, pump, microphone, or factory data was
    evaluated in Phase 2.
 2. **The simulated fault matches a scorer feature by construction.** The
    simulator injects periodic outer-race impacts at the exact BPFO frequency.
