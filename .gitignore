@@ -4,6 +4,9 @@ __pycache__/
 .env.*
 !.env.example
 
+# Local project audit notes are not submission artifacts.
+/AUDIT.md
+
 # Keep downloaded bearing datasets and their archives out of the repository.
 /data/
 /datasets/
