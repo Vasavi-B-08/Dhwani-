@@ -265,6 +265,46 @@ h3 {
   gap: 13px;
 }
 
+.unit-toggle-row {
+  margin-bottom: 12px;
+}
+
+.unit-toggle {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #111a22;
+  color: #dce5e8;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.unit-toggle[aria-pressed="true"] {
+  border-color: rgba(29, 233, 182, 0.55);
+  color: var(--teal);
+}
+
+.toggle-indicator {
+  width: 20px;
+  height: 20px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid #546873;
+  border-radius: 5px;
+  color: var(--teal);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.unit-toggle[aria-pressed="true"] .toggle-indicator {
+  border-color: var(--teal);
+  background: rgba(29, 233, 182, 0.1);
+}
+
 .machine-card {
   min-height: 174px;
   display: flex;
@@ -397,6 +437,81 @@ h3 {
 
 .panel {
   padding: 20px;
+}
+
+.parts-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.part-card {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid rgba(154, 171, 181, 0.16);
+  border-radius: 12px;
+  background: rgba(10, 16, 20, 0.55);
+}
+
+.part-monitored {
+  border-color: rgba(29, 233, 182, 0.32);
+}
+
+.part-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.part-title-row h3 {
+  margin: 3px 0 0;
+  color: #e2ecef;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.part-monitoring-status {
+  margin: 10px 0 0;
+  color: #c4d2d6;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.part-telemetry {
+  display: grid;
+  gap: 9px;
+  margin: 12px 0 0;
+}
+
+.part-telemetry div {
+  min-width: 0;
+}
+
+.part-telemetry dt {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.part-telemetry dd {
+  margin: 3px 0 0;
+  color: #e0e9eb;
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.planned-tag {
+  flex: 0 0 auto;
+  padding: 5px 7px;
+  border-radius: 99px;
+  background: #202b31;
+  color: #bdc9ce;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .panel-heading {
@@ -981,6 +1096,10 @@ button:disabled {
   .demo-controls {
     padding: 15px;
     border-radius: 14px;
+  }
+
+  .parts-list {
+    grid-template-columns: 1fr;
   }
 
   .panel-heading {

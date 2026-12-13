@@ -37,7 +37,7 @@ export const api = {
     request<{ machines: Machine[]; current_day: number }>("/api/machines"),
   alerts: () => request<{ alerts: Alert[] }>("/api/alerts"),
   history: (machineId: string) =>
-    request<{ history: HealthPoint[] }>(
+    request<{ history: HealthPoint[]; alert_line: number }>(
       `/api/machines/${encodeURIComponent(machineId)}/health`,
     ),
   advisory: (machineId: string) =>

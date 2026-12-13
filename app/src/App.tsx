@@ -16,6 +16,10 @@ import {
   learningMessage,
   machineStatus,
   mapChartData,
+  PRIMARY_PUMP_ID,
+  PUMP_PARTS,
+  pumpFacingText,
+  visibleMachines,
 } from "./viewModels";
 
 type Screen = "fleet" | "machine" | "logs";
@@ -34,6 +38,7 @@ function App() {
   const [selectedId, setSelectedId] = useState("");
   const [screen, setScreen] = useState<Screen>("fleet");
   const [history, setHistory] = useState<HealthPoint[]>([]);
+  const [alertLine, setAlertLine] = useState<number | null>(null);
   const [advisory, setAdvisory] = useState<Advisory | null>(null);
   const [repairs, setRepairs] = useState<RepairEntry[]>([]);
   const [audit, setAudit] = useState<AuditEvent[]>([]);
@@ -43,9 +48,16 @@ function App() {
   const [language, setLanguage] = useState<Language>("en");
   const [faultMachineId, setFaultMachineId] = useState("");
   const [repairNote, setRepairNote] = useState("");
+  const [showOtherUnits, setShowOtherUnits] = useState(false);
 
   const currentDay = health?.current_day;
-  const selected = machines.find((machine) => machine.machine_id === selectedId);
+  const primaryPump = machines.find(
+    (machine) => machine.machine_id === PRIMARY_PUMP_ID,
+  );
+  const displayedMachines = visibleMachines(machines, showOtherUnits);
+  const selected = displayedMachines.find(
+    (machine) => machine.machine_id === selectedId,
+  );
   const machineAlerts = alerts.filter(
     (alert) => alert.machine_id === selectedId,
   );
@@ -53,6 +65,7 @@ function App() {
   async function loadSelected(machineId: string) {
     if (!machineId) {
       setHistory([]);
+      setAlertLine(null);
       setAdvisory(null);
       setRepairs([]);
       return;
@@ -64,6 +77,7 @@ function App() {
       api.auditLog(),
     ]);
     setHistory(healthData.history);
+    setAlertLine(healthData.alert_line);
     setAdvisory(advisoryData.advisory);
     if (advisoryData.advisory) {
       setLanguage(advisoryData.advisory.language);
@@ -87,7 +101,8 @@ function App() {
       const nextId =
         nextMachines.find((machine) => machine.machine_id === preferredId)
           ?.machine_id ??
-        nextMachines[0]?.machine_id ??
+        nextMachines.find((machine) => machine.machine_id === PRIMARY_PUMP_ID)
+          ?.machine_id ??
         "";
       setHealth(healthData);
       setMode(modeData.mode_label);
@@ -96,7 +111,9 @@ function App() {
       setAudit(auditData.events);
       setSelectedId(nextId);
       setFaultMachineId((previous) =>
-        nextMachines.some((machine) => machine.machine_id === previous)
+        visibleMachines(nextMachines, showOtherUnits).some(
+          (machine) => machine.machine_id === previous,
+        )
           ? previous
           : nextId,
       );
@@ -104,6 +121,7 @@ function App() {
         await loadSelected(nextId);
       } else {
         setHistory([]);
+        setAlertLine(null);
         setAdvisory(null);
         setRepairs([]);
       }
@@ -199,14 +217,14 @@ function App() {
         <button
           className="brand"
           onClick={() => setScreen("fleet")}
-          aria-label="Dhwani fleet overview"
+          aria-label="Dhwani pump overview"
         >
           <span className="brand-mark" aria-hidden="true">
             D
           </span>
           <span>
             <strong>Dhwani</strong>
-            <small>machine health</small>
+            <small>pump health</small>
           </span>
         </button>
         <div className="demo-meta" aria-label="Demo status">
@@ -237,14 +255,14 @@ function App() {
             className={screen === "fleet" ? "nav-link active" : "nav-link"}
             onClick={() => setScreen("fleet")}
           >
-            Fleet
+            Pump overview
           </button>
           <button
             className={screen === "machine" ? "nav-link active" : "nav-link"}
             onClick={() => setScreen("machine")}
             disabled={!selectedId}
           >
-            Machine detail
+            Pump detail
           </button>
           <button
             className={screen === "logs" ? "nav-link active" : "nav-link"}
@@ -259,9 +277,11 @@ function App() {
             <p className="eyebrow">OFFLINE EDGE MONITORING · SYNTHETIC DEMO</p>
             <h1>
               {screen === "fleet"
-                ? "Your machines"
+                ? (primaryPump
+                    ? displayMachineName(primaryPump.machine_id)
+                    : "Pump overview")
                 : screen === "machine"
-                  ? (selectedId && displayMachineName(selectedId)) || "Machine detail"
+                  ? (selectedId && displayMachineName(selectedId)) || "Pump detail"
                   : "Activity log"}
             </h1>
           </div>
@@ -272,15 +292,32 @@ function App() {
 
         {screen === "fleet" && (
           <FleetScreen
-            machines={machines}
+            machines={displayedMachines}
             alerts={alerts}
             onSelect={(machineId) => void chooseMachine(machineId)}
+            showOtherUnits={showOtherUnits}
+            hasOtherUnits={machines.length > 1}
+            onShowOtherUnits={(show) => {
+              setShowOtherUnits(show);
+              if (!show && selectedId !== PRIMARY_PUMP_ID && primaryPump) {
+                setSelectedId(primaryPump.machine_id);
+                void loadSelected(primaryPump.machine_id).catch((error: unknown) => {
+                  setOnline(!(error instanceof TypeError));
+                  setNotice(
+                    error instanceof Error
+                      ? error.message
+                      : "The API could not be reached.",
+                  );
+                });
+              }
+            }}
           />
         )}
         {screen === "machine" && (
           <MachineScreen
             machine={selected}
             history={history}
+            alertLine={alertLine}
             alerts={machineAlerts}
             advisory={advisory}
             language={language}
@@ -318,7 +355,7 @@ function App() {
         )}
 
         <DemoControls
-          machines={machines}
+          machines={displayedMachines}
           selectedMachineId={faultMachineId}
           busy={busy}
           day={currentDay}
@@ -338,7 +375,7 @@ function App() {
         />
         <footer className="footer-note">
           Owner decides. Dhwani records a plan only after approval; it never
-          controls or stops a machine. On free hosting, the demo resets on
+          controls or stops a pump. On free hosting, the demo resets on
           restart.
         </footer>
       </main>
@@ -350,68 +387,92 @@ function FleetScreen({
   machines,
   alerts,
   onSelect,
+  showOtherUnits,
+  hasOtherUnits,
+  onShowOtherUnits,
 }: {
   machines: Machine[];
   alerts: Alert[];
   onSelect: (machineId: string) => void;
+  showOtherUnits: boolean;
+  hasOtherUnits: boolean;
+  onShowOtherUnits: (show: boolean) => void;
 }) {
   const empty = emptyStateMessage(machines);
   if (empty) {
-    return <EmptyState title="No machines available" detail={empty} />;
+    return <EmptyState title="No pump data available" detail={empty} />;
   }
   return (
-    <section aria-label="Fleet overview" className="fleet-grid">
-      {machines.map((machine) => {
-        const status = machineStatus(machine);
-        const learning = learningMessage(machine);
-        const machineAlerts = alerts.filter(
-          (alert) => alert.machine_id === machine.machine_id,
-        );
-        const latestAlert = machineAlerts[machineAlerts.length - 1];
-        return (
+    <>
+      {hasOtherUnits && (
+        <div className="unit-toggle-row">
           <button
-            className={`machine-card status-${status}`}
-            key={machine.machine_id}
-            onClick={() => onSelect(machine.machine_id)}
-            aria-label={`Open ${displayMachineName(machine.machine_id)}, ${status}`}
+            className="unit-toggle"
+            type="button"
+            aria-pressed={showOtherUnits}
+            onClick={() => onShowOtherUnits(!showOtherUnits)}
           >
-            <span className="card-topline">
-              <span className={`status-tag ${status}`}>
-                <i aria-hidden="true" />
-                {statusLabel(status)}
-              </span>
-              <span className="card-arrow" aria-hidden="true">
-                ↗
-              </span>
+            <span className="toggle-indicator" aria-hidden="true">
+              {showOtherUnits ? "✓" : ""}
             </span>
-            <strong className="machine-name">
-              {displayMachineName(machine.machine_id)}
-            </strong>
-            {learning ? (
-              <span className="machine-learning">{learning}</span>
-            ) : (
-              <span className="machine-score">
-                Health score{" "}
-                <b>{machine.latest_score?.toFixed(3) ?? "—"}</b>
-              </span>
-            )}
-            <span className="machine-card-foot">
-              {latestAlert
-                ? `Alert · Day ${latestAlert.day}`
-                : machine.latest_day < 15
-                  ? "Building a personal baseline"
-                  : "No recorded alerts"}
-            </span>
+            Show other simulated units (demo)
           </button>
-        );
-      })}
-    </section>
+        </div>
+      )}
+      <section aria-label="Pump overview" className="fleet-grid">
+        {machines.map((machine) => {
+          const status = machineStatus(machine);
+          const learning = learningMessage(machine);
+          const machineAlerts = alerts.filter(
+            (alert) => alert.machine_id === machine.machine_id,
+          );
+          const latestAlert = machineAlerts[machineAlerts.length - 1];
+          return (
+            <button
+              className={`machine-card status-${status}`}
+              key={machine.machine_id}
+              onClick={() => onSelect(machine.machine_id)}
+              aria-label={`Open ${displayMachineName(machine.machine_id)}, ${status}`}
+            >
+              <span className="card-topline">
+                <span className={`status-tag ${status}`}>
+                  <i aria-hidden="true" />
+                  {statusLabel(status)}
+                </span>
+                <span className="card-arrow" aria-hidden="true">
+                  ↗
+                </span>
+              </span>
+              <strong className="machine-name">
+                {displayMachineName(machine.machine_id)}
+              </strong>
+              {learning ? (
+                <span className="machine-learning">{learning}</span>
+              ) : (
+                <span className="machine-score">
+                  Health score{" "}
+                  <b>{machine.latest_score?.toFixed(3) ?? "—"}</b>
+                </span>
+              )}
+              <span className="machine-card-foot">
+                {latestAlert
+                  ? `Alert · Day ${latestAlert.day}`
+                  : machine.latest_day < 15
+                    ? "Learning this pump's normal"
+                    : "No recorded alerts"}
+              </span>
+            </button>
+          );
+        })}
+      </section>
+    </>
   );
 }
 
 function MachineScreen({
   machine,
   history,
+  alertLine,
   alerts,
   advisory,
   language,
@@ -428,6 +489,7 @@ function MachineScreen({
 }: {
   machine: Machine | undefined;
   history: HealthPoint[];
+  alertLine: number | null;
   alerts: Alert[];
   advisory: Advisory | null;
   language: Language;
@@ -445,8 +507,8 @@ function MachineScreen({
   if (!machine) {
     return (
       <EmptyState
-        title="Machine not selected"
-        detail="Choose a machine from the fleet to inspect its history."
+        title="Pump not selected"
+        detail="Choose a pump from the overview to inspect its history."
       />
     );
   }
@@ -468,7 +530,7 @@ function MachineScreen({
         {learning ? (
           <div className="learning-block">
             <span className="learning-orbit" aria-hidden="true" />
-            <p>Learning this machine's normal</p>
+            <p>Learning this pump's normal</p>
             <small>Scores appear after the first 14 days.</small>
           </div>
         ) : (
@@ -476,8 +538,74 @@ function MachineScreen({
         )}
         <div className="chart-caption">
           <span><i className="legend-score" />Health score</span>
-          <span><i className="legend-line" />Alert line · 1.0</span>
+          <span><i className="legend-line" />Alert line · {alertLine?.toFixed(1) ?? "—"}</span>
           <span><i className="legend-alert" />Alert</span>
+        </div>
+      </section>
+
+      <section className="panel parts-panel" aria-label="Pump parts">
+        <div className="panel-heading">
+          <div>
+            <p className="eyebrow">PUMP COMPONENTS</p>
+            <h2>Parts</h2>
+          </div>
+          <span className="demo-pill">Demo data</span>
+        </div>
+        <div className="parts-list">
+          {PUMP_PARTS.map((part) => {
+            if (part.id === "bearings") {
+              return (
+                <article className="part-card part-monitored" key={part.id}>
+                  <div className="part-title-row">
+                    <h3>{part.name} · vibration</h3>
+                    <span className={`status-tag ${machineStatus(machine)}`}>
+                      <i aria-hidden="true" />
+                      {statusLabel(machineStatus(machine))}
+                    </span>
+                  </div>
+                  <p className="part-monitoring-status">
+                    {learning ??
+                      `Health score ${machine.latest_score?.toFixed(3) ?? "Unavailable"}`}
+                  </p>
+                  <dl className="part-telemetry">
+                    <div>
+                      <dt>Alert line (API)</dt>
+                      <dd>{alertLine?.toFixed(1) ?? "Unavailable"}</dd>
+                    </div>
+                    <div>
+                      <dt>Signal</dt>
+                      <dd>{part.signal}</dd>
+                    </div>
+                    <div>
+                      <dt>Sensor</dt>
+                      <dd>{part.sensor}</dd>
+                    </div>
+                  </dl>
+                </article>
+              );
+            }
+            return (
+              <article className="part-card part-planned" key={part.id}>
+                <div className="part-title-row">
+                  <h3>{part.name}</h3>
+                  <span className="planned-tag">Planned</span>
+                </div>
+                <p className="part-monitoring-status">
+                  Not monitored in this prototype (planned)
+                </p>
+                <dl className="part-telemetry">
+                  <div>
+                    <dt>Signal</dt>
+                    <dd>{part.signal}</dd>
+                  </div>
+                  <div>
+                    <dt>Sensor</dt>
+                    <dd>{part.sensor}</dd>
+                  </div>
+                </dl>
+              </article>
+            );
+          })}
         </div>
       </section>
 
@@ -516,14 +644,14 @@ function MachineScreen({
               ))}
             </div>
             <blockquote className="advisory-message" lang={language}>
-              {advisory.message}
+              {pumpFacingText(advisory.message)}
             </blockquote>
             <div className="evidence-box">
               <div className="evidence-title">
                 <span>Diagnostician evidence</span>
                 <span className="weak-badge">Weak evidence</span>
               </div>
-              <p>{advisory.diagnosis.explanation}</p>
+              <p>{pumpFacingText(advisory.diagnosis.explanation)}</p>
               {advisory.diagnosis.supporting_feature && (
                 <dl>
                   <div>
@@ -829,7 +957,7 @@ function DemoControls({
         </button>
       </div>
       <div className="fault-control">
-        <label htmlFor="fault-machine">Inject fault on a chosen machine</label>
+        <label htmlFor="fault-machine">Inject fault on a simulated pump</label>
         <div className="form-row">
           <select
             id="fault-machine"
@@ -847,7 +975,7 @@ function DemoControls({
             Inject fault
           </button>
         </div>
-        <small>Demo input only. This does not affect a real machine.</small>
+        <small>Demo input only. This does not affect a real pump.</small>
       </div>
     </section>
   );

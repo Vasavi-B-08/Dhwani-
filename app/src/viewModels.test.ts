@@ -5,6 +5,9 @@ import {
   learningMessage,
   machineStatus,
   mapChartData,
+  PUMP_PARTS,
+  pumpFacingText,
+  visibleMachines,
 } from "./viewModels";
 import type { Machine } from "./types";
 
@@ -12,6 +15,9 @@ describe("app view models", () => {
   it("uses pump wording for demo machine IDs without changing their API IDs", () => {
     expect(displayMachineName("Machine 01")).toBe("Pump 01");
     expect(displayMachineName("unknown")).toBe("unknown");
+    expect(pumpFacingText("this machine's own baseline")).toBe(
+      "this pump's own baseline",
+    );
   });
 
   it("maps score points, alert markers, and the API alert line", () => {
@@ -35,7 +41,7 @@ describe("app view models", () => {
     };
     const day15: Machine = { ...day14, latest_day: 15, latest_score: 0.7 };
 
-    expect(learningMessage(day14)).toBe("Learning this machine's normal");
+    expect(learningMessage(day14)).toBe("Learning this pump's normal");
     expect(machineStatus(day14)).toBe("learning");
     expect(learningMessage(day15)).toBeNull();
     expect(machineStatus(day15)).toBe("ok");
@@ -45,5 +51,36 @@ describe("app view models", () => {
     expect(emptyStateMessage([])).toBe("Nothing recorded yet.");
     expect(emptyStateMessage(null)).toBe("Nothing recorded yet.");
     expect(emptyStateMessage([{ id: "present" }])).toBeNull();
+  });
+
+  it("shows Pump 01 by default and exposes other demo units only on request", () => {
+    const pump01: Machine = {
+      machine_id: "Machine 01",
+      latest_day: 14,
+      latest_score: null,
+      alerted: false,
+    };
+    const pump02: Machine = { ...pump01, machine_id: "Machine 02" };
+    const machines = [pump01, pump02];
+
+    expect(visibleMachines(machines, false)).toEqual([pump01]);
+    expect(visibleMachines(machines, true)).toEqual(machines);
+    expect(visibleMachines([pump02], false)).toEqual([]);
+  });
+
+  it("lists the seven pump parts with only bearing vibration marked monitored", () => {
+    expect(PUMP_PARTS.map((part) => part.name)).toEqual([
+      "Bearings",
+      "Shaft/coupling (imbalance, misalignment)",
+      "Impeller",
+      "Mechanical seal",
+      "Motor electrical",
+      "Cavitation",
+      "Dry running",
+    ]);
+    expect(PUMP_PARTS.filter((part) => part.id === "bearings")).toHaveLength(1);
+    expect(PUMP_PARTS.slice(1).every((part) => part.signal && part.sensor)).toBe(
+      true,
+    );
   });
 });

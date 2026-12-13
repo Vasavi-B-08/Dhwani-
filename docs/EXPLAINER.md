@@ -369,7 +369,7 @@ convergence warning during startup; this phase does not retune the model.
 - **API (application programming interface)**: a set of named requests that
   lets the web app ask the backend for data or submit an owner action.
 - **Endpoint**: one specific API address and operation, such as requesting
-  machine health history.
+  pump health history.
 - **FastAPI**: a Python framework used here to define the local HTTP API.
 - **SQLite**: a small database stored in one local file; this prototype uses
   it for health history and audit records.
@@ -485,24 +485,34 @@ alert. This is a simulator demonstration, not field validation.
 The simulation and API retain their existing internal identifiers (for
 example, `Machine 01`) to avoid changing runtime or scoring behavior. The
 owner-facing app and localized fixed-template advisories display these as
-`Pump 01`. This is presentation wording only; it does not rename sensor data,
-alter records, or change any Phase 2 result.
+`Pump 01`. The app shows only Pump 01 by default; secondary simulated units
+are available only through the **Show other simulated units (demo)** toggle.
+This is presentation wording only; it does not rename sensor data, alter
+records, or change any Phase 2 result.
 
 ## Phase 4c — Mobile-first app
 
 Phase 4c is a React + TypeScript web client for the existing Phase 4 API. It
-does not add endpoints or change agent, scoring, or simulation behavior. The
-fleet and machine detail views display API-backed status and history. The
-chart uses the alert line returned with each health point and marks stored
-alerts. During the API's first 14 days, the app says **“Learning this
-machine's normal”** instead of displaying a score.
+does not add endpoints or change agent, scoring, or simulation behavior. Its
+default overview shows the API-backed Pump 01 only; the clearly labelled
+**Show other simulated units (demo)** toggle reveals the remaining API demo
+units. Demo controls use the same filtered set so hidden units cannot be
+selected there by default. The pump detail view displays API-backed status
+and health history. Its chart uses the alert line returned by the API and
+marks stored alerts. During the first 14 days, the app says **“Learning this
+pump's normal”** instead of displaying a score.
+
+The Parts panel lists the seven components in the pump-set FMEA. Bearings
+show only the API health score, status, and alert line; all other parts say
+**“Not monitored in this prototype (planned)”** and describe candidate
+signals and sensors without inventing telemetry.
 
 The advisory view uses the API's English, Kannada, or Hindi template and
 displays the API mode and weak-evidence explanation. “Yes, plan it” calls only
 the existing approval route; “Later” records deferral. The app shows “Plan
 recorded” only after the approval request succeeds. Sounds-odd feedback and
 owner-entered repair notes are sent to their existing routes. No screen can
-control a machine.
+control a pump.
 
 Every view has a persistent “Demo data” label, API mode, and simulation day.
 If the API cannot be reached, the app shows **“Offline: API not reachable”**
@@ -525,22 +535,24 @@ or fabricate live API responses.
 - `app/src/types.ts`: describes the API response shapes used by the UI.
 - `app/src/api.ts`: calls only existing API routes and reports HTTP errors.
 - `app/src/viewModels.ts`: maps API values into learning states, statuses,
-  chart points, empty-state messages, and pump-facing display names while
-  retaining the API's internal machine IDs.
-- `app/src/App.tsx`: implements fleet cards, detail/chart/advisory, language
-  selection, approval, feedback, repair and audit logs, and demo controls.
+  chart points, empty-state messages, pump-facing display names, the Pump 01
+  default filter, and the seven FMEA part descriptions while retaining API
+  internal IDs.
+- `app/src/App.tsx`: implements the one-pump default and optional demo-unit
+  toggle, pump detail/chart/Parts/advisory, language selection, approval,
+  feedback, repair and audit logs, and filtered demo controls.
 - `app/src/styles.css`: mobile-first dark theme, accessible focus treatment,
   and responsive layout.
 - `app/src/main.tsx`: mounts React and registers the production service worker.
 - `app/public/sw.js`: caches the app shell and static assets; it never
   intercepts or queues API writes.
 - `app/src/viewModels.test.ts` and `app/src/api.test.ts`: cover chart mapping,
-  learning and empty states, and that approval posts only to the approve
-  endpoint.
+  learning and empty states, Pump 01 visibility and toggle behavior, FMEA part
+  listing, and that approval posts only to the approve endpoint.
 - `docs/screenshots/fleet.png`, `docs/screenshots/detail.png`, and
   `docs/screenshots/advisory.png`: browser captures of the synthetic demo
-  screens at a 360-pixel viewport, using seed 2026 after Pump 01's injected
-  fault produced an alert on day 19.
+  overview, pump detail with Parts, and advisory, using seed 2026 after Pump
+  01's injected fault produced an alert on day 19.
 
 ### Run and verify Phase 4c
 
@@ -555,16 +567,18 @@ In another terminal, start the app:
 
 ```powershell
 Set-Location app
-npm install
-npm run dev
+npm.cmd ci
+npm.cmd run dev
 ```
 
-Open `http://127.0.0.1:5173`. The fleet should show the eight API-served
-synthetic machines, “Demo data,” the active template/Lyzr mode, and the API's
-current simulation day. At the start of a reset demo, each machine says it is
-learning its normal. Use the Demo controls to advance days; inject a fault
-before stepping if demonstrating the alert. The API's seed-2026 demo behavior
-and its nuisance alert are documented in `DEMO_SCRIPT.md`.
+Open `http://127.0.0.1:5173`. The overview should show Pump 01, “Demo data,”
+the active template/Lyzr mode, and the API's current simulation day. Other
+simulated units appear only after enabling the demo toggle. At the start of a
+reset demo, Pump 01 says it is learning its normal. Its Parts panel shows API
+telemetry only for bearings; the other parts are labelled planned.
+Use Demo controls to advance days and inject a fault into Pump 01 before
+stepping if demonstrating the alert. The API's seed-2026 demo behavior and
+its secondary-unit nuisance alert are documented in `DEMO_SCRIPT.md`.
 
 Run the app tests and production build from `app`:
 
