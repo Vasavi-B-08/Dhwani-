@@ -356,11 +356,13 @@ curl.exe http://127.0.0.1:8000/api/machines
 curl.exe -X POST http://127.0.0.1:8000/api/simulation/step
 ```
 
-The health response reports `data_label: "demo data"`, seed 2026, the frozen
-calibration threshold, 12 calibration machines, eight served machines, and
-84 training windows per state. The first 14 day-step responses show no score
-while each served machine's baseline is learned. Later responses contain
-normalized scores, the 1.0 alert line, and any newly persisted alerts.
+The health response reports its legacy internal `data_label`, seed 2026, the
+frozen calibration threshold, 12 calibration machines, eight served
+machines, and 84 training windows per state. The user-facing app instead
+shows **Manual / simulated input. No live sensors connected.** The first 14
+day-step responses show no score while each served machine's baseline is
+learned. Later responses contain normalized scores, the 1.0 alert line, and
+any newly persisted alerts.
 The frozen autoencoder settings can still produce the Phase 2 LBFGS
 convergence warning during startup; this phase does not retune the model.
 
@@ -458,12 +460,12 @@ simulator, ML, API, and agent test:
 python -m pytest -q
 ```
 
-The fixed synthetic demo is documented in
-[`DEMO_SCRIPT.md`](./DEMO_SCRIPT.md). For seed 2026 with Pump 01's input
-changed before day 1, the full runtime alerts for Pump 01 on day 19 and
-also for unmodified Pump 10 on day 41. The short demo stops on day 19, so
-only the first alert appears; continuing farther reveals the second nuisance
-alert. This is a simulator demonstration, not field validation.
+The fixed synthetic API demonstration is documented in
+[`DEMO_SCRIPT.md`](./DEMO_SCRIPT.md). Its internal machine IDs remain in the
+API, but the rebuilt home screen presents one generic pump set and keeps this
+stream in the advanced panel. For seed 2026, an injected fault on the first
+internal unit alerts on day 19; an unmodified simulated unit also alerts
+around day 41. This is a simulator demonstration, not field validation.
 
 ### Phase 4b glossary additions
 
@@ -480,79 +482,80 @@ alert. This is a simulator demonstration, not field validation.
 - **Lyzr mode**: the mode label indicates whether a draft came from the
   configured Lyzr REST call or the local fixed template.
 
-### Pump demo naming
+### Single-pump dashboard naming
 
-The simulation and API retain their existing internal identifiers (for
-example, `Machine 01`) to avoid changing runtime or scoring behavior. The
-owner-facing app and localized fixed-template advisories display these as
-`Pump 01`. The app shows only Pump 01 by default; secondary simulated units
-are available only through the **Show other simulated units (demo)** toggle.
-This is presentation wording only; it does not rename sensor data, alter
-records, or change any Phase 2 result.
+The existing API keeps its internal identifier for the separate synthetic
+stream. The user-facing app does not show unit identifiers or fleet cards;
+its default page is titled **Centrifugal pump set**. This presentation change
+does not rename API records or alter the frozen ML system.
 
-## Phase 4c — Mobile-first app
+## Parts dashboard — manual inputs and rule engine
 
-Phase 4c is a React + TypeScript web client for the existing Phase 4 API. It
-does not add endpoints or change agent, scoring, or simulation behavior. Its
-default overview shows the API-backed Pump 01 only; the clearly labelled
-**Show other simulated units (demo)** toggle reveals the remaining API demo
-units. Demo controls use the same filtered set so hidden units cannot be
-selected there by default. The pump detail view displays API-backed status
-and health history. Its chart uses the alert line returned by the API and
-marks stored alerts. During the first 14 days, the app says **“Learning this
-pump's normal”** instead of displaying a score.
+The current React + TypeScript app is a single-pump parts dashboard. Every
+screen says **“Manual / simulated input. No live sensors connected.”** The
+sliders, numeric entries, leakage choice, nameplate values, and selected
+scenario exist only in browser state. Choosing a scenario sets illustrative
+values derived from the saved manual baseline; those values are labelled
+illustrative, not measured.
 
-The Parts panel lists the seven components in the pump-set FMEA. Bearings
-show only the API health score, status, and alert line; all other parts say
-**“Not monitored in this prototype (planned)”** and describe candidate
-signals and sensors without inventing telemetry.
+`app/src/pumpRules.ts` is the pure TypeScript rule engine. A readable rule
+table maps combined signals to diagnostic possibilities for bearings, shaft
+and coupling, impeller, mechanical seal, motor electrical, suction/cavitation,
+and dry running. Temperature, current, pressure, flow, and noise use the
+owner's saved baseline and an adjustable default margin, not absolute
+thresholds. Motor-current comparison also uses the manually entered rated
+current. Vibration shows the rigid-support example zones summarized from
+Fabrico and compares a step rise with 25% of the selected Zone B/C boundary.
+These are secondary-reference heuristics, not field-verified limits or
+confirmed fault identification.
 
-The advisory view uses the API's English, Kannada, or Hindi template and
-displays the API mode and weak-evidence explanation. “Yes, plan it” calls only
-the existing approval route; “Later” records deferral. The app shows “Plan
-recorded” only after the approval request succeeds. Sounds-odd feedback and
-owner-entered repair notes are sent to their existing routes. No screen can
-control a pump.
+The existing API and Phase 2 ML system are separate and unchanged. Its
+synthetic health score, history, and alert line appear only inside Bearings,
+under **“Model evidence (simulated, bearings only)”**. Manual values are never
+sent to the API or passed to the ML scorer. The advisory, English/Kannada/
+Hindi selection, owner approval, repair log, and audit log remain API-backed.
+The API day-step, reset, and synthetic injection controls are inside
+**“Simulated time (advanced)”**.
 
-Every view has a persistent “Demo data” label, API mode, and simulation day.
-If the API cannot be reached, the app shows **“Offline: API not reachable”**
-and does not queue actions. A small service worker caches the built app shell
-and same-origin static assets so the shell can open offline; it does not cache
-or fabricate live API responses.
+The **Sources and reference information** page and
+[`REFERENCE_SUMMARY.md`](./REFERENCE_SUMMARY.md) present a secondary summary
+of five public references. Temperature, flow, leakage, and motor current are
+attributed to general condition-monitoring practice; vibration and pressure
+for cavitation monitoring are attributed to the Emerson reference. McKee et
+al. is summarized only with hydraulic, mechanical, and other failure
+categories. Check the original sources before reuse.
 
-### Phase 4c files
+The service worker still caches the app shell and static files only. It does
+not fabricate sensor values, cache API results, or queue offline actions.
 
-- `app/package.json` and `app/package-lock.json`: define and lock the small
-  React, TypeScript, Vite, and Vitest toolchain and its run commands.
-- `app/index.html`: page metadata, viewport setup, and requested typefaces.
-- `app/vite.config.ts`: configures the React plugin and Vitest.
-- `app/tsconfig*.json`: strict TypeScript configuration for browser code and
-  Vite tooling.
-- `app/.env.example`: documents `VITE_API_BASE_URL`; the default points to
-  the local FastAPI server.
-- `app/.gitignore`: keeps installed packages, build output, and local
-  environment files out of git.
-- `app/src/types.ts`: describes the API response shapes used by the UI.
-- `app/src/api.ts`: calls only existing API routes and reports HTTP errors.
-- `app/src/viewModels.ts`: maps API values into learning states, statuses,
-  chart points, empty-state messages, pump-facing display names, the Pump 01
-  default filter, and the seven FMEA part descriptions while retaining API
-  internal IDs.
-- `app/src/App.tsx`: implements the one-pump default and optional demo-unit
-  toggle, pump detail/chart/Parts/advisory, language selection, approval,
-  feedback, repair and audit logs, and filtered demo controls.
-- `app/src/styles.css`: mobile-first dark theme, accessible focus treatment,
-  and responsive layout.
-- `app/src/main.tsx`: mounts React and registers the production service worker.
-- `app/public/sw.js`: caches the app shell and static assets; it never
-  intercepts or queues API writes.
-- `app/src/viewModels.test.ts` and `app/src/api.test.ts`: cover chart mapping,
-  learning and empty states, Pump 01 visibility and toggle behavior, FMEA part
-  listing, and that approval posts only to the approve endpoint.
-- `docs/screenshots/fleet.png`, `docs/screenshots/detail.png`, and
-  `docs/screenshots/advisory.png`: browser captures of the synthetic demo
-  overview, pump detail with Parts, and advisory, using seed 2026 after Pump
-  01's injected fault produced an alert on day 19.
+### Current dashboard files
+
+- `app/package.json`, `app/package-lock.json`, `app/vite.config.ts`, and
+  `app/tsconfig*.json`: define the React, TypeScript, Vite, and Vitest setup.
+- `app/src/App.tsx`: manual controls, seven part cards, API advisory/approval,
+  audit and repair records, sources page, and advanced API simulation section.
+- `app/src/pumpRules.ts`: typed input/baseline structures, default manual
+  entries, vibration-zone reference boundaries, diagnostic rule table,
+  baseline creation, and illustrative scenario generation.
+- `app/src/pumpRules.test.ts`: tests normal values, all scenarios, baseline
+  changes, the Group 2 Zone C example, the baseline-change boundary, and the
+  absence of absolute limits for non-vibration readings.
+- `app/src/viewModels.ts` and `app/src/viewModels.test.ts`: map health history
+  into chart points, preserve the first-14-day learning state, and test empty
+  log messages.
+- `app/src/referenceSources.ts`: the five source titles, URLs, and
+  attribution notes displayed by the app.
+- `app/src/types.ts` and `app/src/api.ts`: API response shapes and calls to
+  existing API routes only.
+- `app/src/styles.css`: mobile-first dark dashboard, controls, cards, and
+  accessible focus states.
+- `app/src/main.tsx` and `app/public/sw.js`: app startup and shell-only
+  offline cache; no API response caching or write queue.
+- `docs/MACHINE_FMEA.md`: seven pump-set parts with a source column.
+- `docs/REFERENCE_SUMMARY.md`: secondary source summary and caveats.
+- `docs/DEMO_SCRIPT.md`: operating steps and separate API demonstration.
+- `docs/screenshots/`: refreshed dashboard, controls, advisory, and
+  source-page captures.
 
 ### Run and verify Phase 4c
 
@@ -566,38 +569,28 @@ python -m uvicorn api.main:app --reload
 In another terminal, start the app:
 
 ```powershell
-Set-Location app
+Set-Location .\app
 npm.cmd ci
 npm.cmd run dev
+npm.cmd test
+npm.cmd run build
 ```
 
-Open `http://127.0.0.1:5173`. The overview should show Pump 01, “Demo data,”
-the active template/Lyzr mode, and the API's current simulation day. Other
-simulated units appear only after enabling the demo toggle. At the start of a
-reset demo, Pump 01 says it is learning its normal. Its Parts panel shows API
-telemetry only for bearings; the other parts are labelled planned.
-Use Demo controls to advance days and inject a fault into Pump 01 before
-stepping if demonstrating the alert. The API's seed-2026 demo behavior and
-its secondary-unit nuisance alert are documented in `DEMO_SCRIPT.md`.
+The dashboard opens at **Centrifugal pump set** and displays the persistent
+no-live-sensor label. Manual rule results respond to the controls; API model
+evidence appears only in the Bearings card. Sources are marked reference
+information, not field-verified.
 
-Run the app tests and production build from `app`:
+### Current dashboard glossary
 
-```powershell
-npm test
-npm run build
-```
-
-### Phase 4c glossary additions
-
-- **React**: a JavaScript library used here to draw the interactive screens.
-- **TypeScript**: JavaScript with checked data types, used to keep API response
-  fields consistent between the client and the UI.
-- **Vite**: the development server and production bundler for the app.
-- **SVG chart**: a small vector drawing in the page; here it plots the API's
-  health-score history, threshold, and alert points without a chart library.
-- **Service worker**: a browser script that caches the app shell and static
-  files; it cannot make the API work offline.
-- **Empty state**: an explicit message shown when the API has no records,
-  rather than a made-up value.
-- **Responsive layout**: page styling that rearranges content for narrow
-  phones as well as desktop screens.
+- **Baseline**: manual operating values the owner saves as a comparison point.
+- **Illustrative scenario values**: generated example entries used to
+  demonstrate the rules; they are not sensor readings.
+- **ISO vibration zone**: the cited vibration-severity example for a selected
+  machine group and rigid support; it is not a universal pump alarm limit.
+- **Baseline margin**: a user-adjustable comparison amount, explicitly not a
+  standard.
+- **Diagnostic possibility**: a rule-based explanation of which parts may be
+  worth checking; it is not proof of failure.
+- **Model evidence**: the separate existing anomaly score produced from
+  synthetic vibration windows and displayed only in the Bearings card.

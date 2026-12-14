@@ -3,8 +3,9 @@
 This deploys the FastAPI service and the built React app together as one
 Render Free web service. It is for a hackathon demo, not production use. The
 app's demo records are stored in SQLite on the service's local filesystem.
-The app focuses on Pump 01 by default; additional simulated units stay hidden
-unless the **Show other simulated units (demo)** toggle is enabled.
+The app opens on the **Centrifugal pump set** manual-input dashboard. Its
+separate synthetic API stream is available only under **Simulated time
+(advanced)**; manual readings never enter that stream or the ML scorer.
 
 ## What the free tier means
 
