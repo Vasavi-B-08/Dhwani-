@@ -63,7 +63,10 @@ describe("pump diagnostic rules", () => {
       const flagged = evaluatePump(contextFor(readings)).filter(
         (part) => part.status !== "OK",
       );
-      expect(flagged.map((part) => part.id), scenario).toContain(expectedPart);
+      expect(
+        flagged.find((part) => part.id === expectedPart)?.status,
+        scenario,
+      ).toBe("Fault");
     }
   });
 

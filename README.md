@@ -10,9 +10,9 @@ The dashboard opens directly on the single centrifugal pump set. Its controls
 and scenarios use illustrative/manual values; the Bearings card separately
 shows the existing model evidence only when the API is reachable.
 
-| Pump parts dashboard | Operable manual controls |
+| Pump dashboard with a simulated alert | Fault details open |
 |---|---|
-| ![Pump parts dashboard](docs/screenshots/fleet.png) | ![Manual controls](docs/screenshots/detail.png) |
+| ![Pump dashboard with an illustrative seal alert](docs/screenshots/dashboard-fault.png) | ![Mechanical seal fault details](docs/screenshots/part-details-fault.png) |
 
 | Advisory and owner records | Sources and reference information |
 |---|---|
@@ -33,11 +33,15 @@ Follow [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md). In brief:
 
 1. Start the API and frontend using the commands below.
 2. Read the persistent label: **Manual / simulated input. No live sensors connected.**
-3. Change the manual controls or select an illustrative scenario; review how
-   the seven cards update against the saved baseline.
-4. Open **Sources and reference information** and note the secondary-summary
+3. In **Run simulation**, choose **Seal leak**, then press **Play**. Watch the
+   illustrative readings, timeline, and Mechanical seal card update.
+4. Open the Mechanical seal card to show the likely-fault details, evidence,
+   safety reminder, and the explicit possibility-not-confirmation caveat.
+5. Open **Advanced: edit readings by hand (for testing)** to inspect the
+   manual controls and baseline actions. These do not connect to sensors.
+6. Open **Sources and reference information** and note the secondary-summary
    and field-verification caveats.
-5. Optionally use **Simulated time (advanced)** to step the separate API
+7. Optionally use **Simulated time (advanced)** to step the separate API
    stream and view the simulated, bearing-only model evidence and its owner
    advisory. Approval only records the owner's decision.
 
@@ -74,8 +78,9 @@ the ignored local `.env` or the hosting provider's secret settings.
 
 ```mermaid
 flowchart LR
-    U[Manual / simulated input] --> R[Pure TypeScript baseline rules]
+    U[Manual input or deterministic illustrative scenario] --> R[Pure TypeScript baseline rules]
     R --> P[Seven-part diagnostic possibilities]
+    R --> V[Live trend chart and status timeline]
     S[Separate synthetic vibration stream] --> A[Existing FastAPI and SQLite]
     A --> M[Frozen Phase 2 ML scorer]
     M --> B[Simulated bearing-only model evidence]
@@ -95,6 +100,10 @@ stop a pump. Owner approval records a plan only.
   user saves, plus the displayed vibration-zone reference and entered current
   nameplate value. These are diagnostic possibilities, not definitive fault
   identification.
+- **Run simulation:** the selected illustrative scenario interpolates from
+  the saved baseline over the displayed simulation duration. The trend chart
+  and status timeline are generated in the browser; this does not change the
+  backend or Phase 2 ML scorer.
 - **Model evidence:** the existing ML pipeline uses synthetic vibration
   windows and appears only inside the Bearings card. The manual inputs do not
   alter its model, thresholds, or evaluation.

@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
+import { PartCard } from "./PartCard";
+import { RunSimulationPanel } from "./RunSimulationPanel";
 import type {
   Advisory,
   ApiHealth,
@@ -22,23 +24,16 @@ import {
   type PumpReadings,
 } from "./pumpRules";
 import { REFERENCE_SOURCES } from "./referenceSources";
+import { emptyStateMessage } from "./viewModels";
 import {
-  emptyStateMessage,
-  hasModelScore,
-  mapChartData,
-} from "./viewModels";
+  interpolateReadings,
+  SIMULATION_DURATION_MS,
+  type PartStatusEvent,
+  type Scenario,
+  type SimulationSample,
+} from "./simulation";
 
 type Page = "dashboard" | "sources";
-type Scenario =
-  | ""
-  | "Normal"
-  | "Bearing wear"
-  | "Cavitation"
-  | "Clogged impeller"
-  | "Seal leak"
-  | "Misalignment"
-  | "Lubrication failure"
-  | "Dry running";
 type NumericKey =
   | "vibrationRms"
   | "bearingTemperature"
@@ -69,18 +64,6 @@ const NUMERIC_CONTROLS: Array<{
   { key: "flowRate", label: "Flow rate", unit: "flow units", sliderMax: 100, step: 0.1 },
   { key: "noiseLevel", label: "Noise level", unit: "dB", sliderMax: 140, step: 0.1 },
 ];
-const SCENARIOS: Exclude<Scenario, "">[] = [
-  "Normal",
-  "Bearing wear",
-  "Cavitation",
-  "Clogged impeller",
-  "Seal leak",
-  "Misalignment",
-  "Lubrication failure",
-  "Dry running",
-];
-const SOURCE_BY_ID = new Map(REFERENCE_SOURCES.map((source) => [source.id, source]));
-
 function App() {
   const [page, setPage] = useState<Page>("dashboard");
   const [readings, setReadings] = useState<PumpReadings>({ ...DEFAULT_READINGS });
@@ -91,6 +74,14 @@ function App() {
   const [group, setGroup] = useState<MachineGroup>("group2");
   const [marginPercent, setMarginPercent] = useState(DEFAULT_MARGIN_PERCENT);
   const [notice, setNotice] = useState("");
+  const [playing, setPlaying] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [speed, setSpeed] = useState(1);
+  const [samples, setSamples] = useState<SimulationSample[]>([
+    { elapsedMs: 0, readings: { ...DEFAULT_READINGS } },
+  ]);
+  const [timeline, setTimeline] = useState<PartStatusEvent[]>([]);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
 
   const [health, setHealth] = useState<ApiHealth | null>(null);
   const [mode, setMode] = useState("Mode unavailable");
@@ -113,20 +104,19 @@ function App() {
   const activeAlerts = alerts.filter(
     (alert) => alert.machine_id === PUMP_API_ID,
   );
+  const elapsedMsRef = useRef(0);
+  const sampledSecondRef = useRef(0);
+  const speedRef = useRef(speed);
+  const simulationStartRef = useRef({ ...DEFAULT_READINGS });
+  const simulationTargetRef = useRef({ ...DEFAULT_READINGS });
+  const statusRef = useRef(
+    new Map(assessments.map((assessment) => [assessment.id, assessment.status])),
+  );
+  speedRef.current = speed;
 
-  async function loadPumpDetails() {
-    const [healthData, advisoryData, repairData, auditData] = await Promise.all([
-      api.history(PUMP_API_ID),
-      api.advisory(PUMP_API_ID),
-      api.repairLog(PUMP_API_ID),
-      api.auditLog(),
-    ]);
-    setHistory(healthData.history);
-    setAdvisory(advisoryData.advisory);
-    if (advisoryData.advisory) setLanguage(advisoryData.advisory.language);
-    setRepairs(repairData.entries);
+  function applyAuditEvents(events: AuditEvent[]) {
     setAudit(
-      auditData.events
+      events
         .filter(
           (event) =>
             event.machine_id === PUMP_API_ID || event.machine_id === null,
@@ -137,14 +127,25 @@ function App() {
 
   async function refreshApi() {
     try {
-      const [healthData, modeData, machinesData, alertsData, auditData] =
-        await Promise.all([
-          api.health(),
-          api.mode(),
-          api.machines(),
-          api.alerts(),
-          api.auditLog(),
-        ]);
+      const [
+        healthData,
+        modeData,
+        machinesData,
+        alertsData,
+        historyData,
+        advisoryData,
+        repairData,
+        auditData,
+      ] = await Promise.all([
+        api.health(),
+        api.mode(),
+        api.machines(),
+        api.alerts(),
+        api.history(PUMP_API_ID),
+        api.advisory(PUMP_API_ID),
+        api.repairLog(PUMP_API_ID),
+        api.auditLog(),
+      ]);
       setHealth(healthData);
       setMode(modeData.mode_label);
       setMachine(
@@ -153,15 +154,11 @@ function App() {
         ) ?? null,
       );
       setAlerts(alertsData.alerts);
-      setAudit(
-        auditData.events
-          .filter(
-            (event) =>
-              event.machine_id === PUMP_API_ID || event.machine_id === null,
-          )
-          .slice(0, 10),
-      );
-      await loadPumpDetails();
+      setHistory(historyData.history);
+      setAdvisory(advisoryData.advisory);
+      if (advisoryData.advisory) setLanguage(advisoryData.advisory.language);
+      setRepairs(repairData.entries);
+      applyAuditEvents(auditData.events);
       setOnline(true);
     } catch (error) {
       setOnline(false);
@@ -171,66 +168,274 @@ function App() {
     }
   }
 
+  async function refreshSimulationData() {
+    const [
+      healthData,
+      machinesData,
+      alertsData,
+      historyData,
+      advisoryData,
+      auditData,
+    ] = await Promise.all([
+      api.health(),
+      api.machines(),
+      api.alerts(),
+      api.history(PUMP_API_ID),
+      api.advisory(PUMP_API_ID),
+      api.auditLog(),
+    ]);
+    setHealth(healthData);
+    setMachine(
+      machinesData.machines.find(
+        (item) => item.machine_id === PUMP_API_ID,
+      ) ?? null,
+    );
+    setAlerts(alertsData.alerts);
+    setHistory(historyData.history);
+    setAdvisory(advisoryData.advisory);
+    if (advisoryData.advisory) setLanguage(advisoryData.advisory.language);
+    applyAuditEvents(auditData.events);
+    setOnline(true);
+  }
+
+  async function refreshAdvisoryAndAudit() {
+    const [advisoryData, auditData] = await Promise.all([
+      api.advisory(PUMP_API_ID),
+      api.auditLog(),
+    ]);
+    setAdvisory(advisoryData.advisory);
+    if (advisoryData.advisory) setLanguage(advisoryData.advisory.language);
+    applyAuditEvents(auditData.events);
+    setOnline(true);
+  }
+
+  async function refreshRepairAndAudit() {
+    const [repairData, auditData] = await Promise.all([
+      api.repairLog(PUMP_API_ID),
+      api.auditLog(),
+    ]);
+    setRepairs(repairData.entries);
+    applyAuditEvents(auditData.events);
+    setOnline(true);
+  }
+
+  async function refreshAuditLog() {
+    const auditData = await api.auditLog();
+    applyAuditEvents(auditData.events);
+    setOnline(true);
+  }
+
   useEffect(() => {
     void refreshApi();
   }, []);
 
+  useEffect(() => {
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updatePreference = () => setPrefersReducedMotion(preference.matches);
+    updatePreference();
+    preference.addEventListener("change", updatePreference);
+    return () => preference.removeEventListener("change", updatePreference);
+  }, []);
+
+  useEffect(() => {
+    if (!playing) return;
+    let frameId = 0;
+    let previousFrame: number | null = null;
+
+    const animate = (frameTime: number) => {
+      if (previousFrame !== null) {
+        elapsedMsRef.current +=
+          (frameTime - previousFrame) * speedRef.current;
+      }
+      previousFrame = frameTime;
+      const elapsedMs = Math.min(
+        elapsedMsRef.current,
+        SIMULATION_DURATION_MS,
+      );
+      const nextProgress = elapsedMs / SIMULATION_DURATION_MS;
+      const nextReadings = interpolateReadings(
+        simulationStartRef.current,
+        simulationTargetRef.current,
+        nextProgress,
+      );
+      setReadings(nextReadings);
+      setProgress(nextProgress);
+
+      const nextAssessments = evaluatePump({
+        readings: nextReadings,
+        baseline,
+        group,
+        marginPercent,
+      });
+      const changedParts: PartStatusEvent[] = [];
+      for (const assessment of nextAssessments) {
+        const previousStatus = statusRef.current.get(assessment.id);
+        if (previousStatus && previousStatus !== assessment.status) {
+          changedParts.push({
+            elapsedMs,
+            partId: assessment.id,
+            partName: assessment.name,
+            status: assessment.status,
+          });
+          statusRef.current.set(assessment.id, assessment.status);
+        }
+      }
+      if (changedParts.length > 0) {
+        setTimeline((current) => [...current, ...changedParts]);
+      }
+
+      const elapsedSecond = Math.floor(elapsedMs / 1000);
+      if (elapsedSecond > sampledSecondRef.current || nextProgress === 1) {
+        sampledSecondRef.current = elapsedSecond;
+        setSamples((current) => [
+          ...current,
+          { elapsedMs, readings: nextReadings },
+        ]);
+      }
+
+      if (nextProgress < 1) {
+        frameId = requestAnimationFrame(animate);
+      } else {
+        setPlaying(false);
+      }
+    };
+
+    frameId = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(frameId);
+  }, [playing, baseline, group, marginPercent]);
+
+  function readingsFromBaseline(
+    savedBaseline = baseline,
+    nameplate = readings,
+  ): PumpReadings {
+    return {
+      ...savedBaseline,
+      ratedCurrent: nameplate.ratedCurrent,
+      pumpPowerKw: nameplate.pumpPowerKw,
+    };
+  }
+
+  function resetSimulationToBaseline(
+    savedBaseline = baseline,
+    nameplate = readings,
+  ) {
+    const startingReadings = readingsFromBaseline(savedBaseline, nameplate);
+    const startingAssessments = evaluatePump({
+      readings: startingReadings,
+      baseline: savedBaseline,
+      group,
+      marginPercent,
+    });
+    setPlaying(false);
+    elapsedMsRef.current = 0;
+    sampledSecondRef.current = 0;
+    simulationStartRef.current = startingReadings;
+    simulationTargetRef.current = startingReadings;
+    statusRef.current = new Map(
+      startingAssessments.map((assessment) => [
+        assessment.id,
+        assessment.status,
+      ]),
+    );
+    setProgress(0);
+    setReadings(startingReadings);
+    setSamples([{ elapsedMs: 0, readings: startingReadings }]);
+    setTimeline([]);
+  }
+
+  function selectScenario(nextScenario: Scenario) {
+    setScenario(nextScenario);
+    resetSimulationToBaseline();
+  }
+
+  function playSimulation() {
+    if (progress === 1 || elapsedMsRef.current === 0) {
+      const startingReadings = readingsFromBaseline();
+      const targetReadings = scenarioReadings(
+        scenario,
+        baseline,
+        group,
+        marginPercent,
+        readings,
+      );
+      const startingAssessments = evaluatePump({
+        readings: startingReadings,
+        baseline,
+        group,
+        marginPercent,
+      });
+      elapsedMsRef.current = 0;
+      sampledSecondRef.current = 0;
+      simulationStartRef.current = startingReadings;
+      simulationTargetRef.current = targetReadings;
+      statusRef.current = new Map(
+        startingAssessments.map((assessment) => [
+          assessment.id,
+          assessment.status,
+        ]),
+      );
+      setProgress(0);
+      setReadings(startingReadings);
+      setSamples([{ elapsedMs: 0, readings: startingReadings }]);
+      setTimeline([]);
+    }
+    setPlaying(true);
+  }
+
+  function recordManualEdit(nextReadings: PumpReadings) {
+    setPlaying(false);
+    elapsedMsRef.current = 0;
+    sampledSecondRef.current = 0;
+    setProgress(0);
+    setScenario("");
+    setReadings(nextReadings);
+    setSamples([{ elapsedMs: 0, readings: nextReadings }]);
+    setTimeline([]);
+  }
+
   function updateReading(key: NumericKey, value: number) {
-    setReadings((current) => ({ ...current, [key]: value }));
-    setScenario((current) => (current === "Normal" ? "" : current));
+    recordManualEdit({ ...readings, [key]: value });
   }
 
   function updateNameplate(
     key: "ratedCurrent" | "pumpPowerKw",
     value: number,
   ) {
-    setReadings((current) => ({ ...current, [key]: value }));
-    setScenario((current) => (current === "Normal" ? "" : current));
+    recordManualEdit({ ...readings, [key]: value });
   }
 
   function updateLeakage(leakage: PumpReadings["leakage"]) {
-    setReadings((current) => ({ ...current, leakage }));
-    setScenario((current) => (current === "Normal" ? "" : current));
-  }
-
-  function chooseScenario(nextScenario: Scenario) {
-    setScenario(nextScenario);
-    if (!nextScenario) return;
-    setReadings(
-      scenarioReadings(
-        nextScenario,
-        baseline,
-        group,
-        marginPercent,
-        readings,
-      ),
-    );
+    recordManualEdit({ ...readings, leakage });
   }
 
   function saveBaseline() {
-    setBaseline(createBaseline(readings));
-    setScenario("");
+    const nextBaseline = createBaseline(readings);
+    setBaseline(nextBaseline);
+    setScenario("Normal");
+    resetSimulationToBaseline(nextBaseline, readings);
     setNotice("Current manual values saved as the normal baseline.");
   }
 
   function resetManualValues() {
-    setReadings({ ...DEFAULT_READINGS });
-    setBaseline(createBaseline(DEFAULT_READINGS));
+    const defaultBaseline = createBaseline(DEFAULT_READINGS);
+    setBaseline(defaultBaseline);
     setScenario("Normal");
     setGroup("group2");
     setMarginPercent(DEFAULT_MARGIN_PERCENT);
+    resetSimulationToBaseline(defaultBaseline, DEFAULT_READINGS);
     setNotice("Manual values and baseline returned to the starting values.");
   }
 
   async function runApiAction(
     action: () => Promise<unknown>,
     successMessage: string,
+    refresh: () => Promise<void>,
   ) {
     setBusy(true);
     setNotice("");
     try {
       await action();
-      await refreshApi();
+      await refresh();
       setNotice(successMessage);
     } catch (error) {
       setOnline(!(error instanceof TypeError));
@@ -248,7 +453,7 @@ function App() {
     await runApiAction(async () => {
       const response = await api.draftAdvisory(PUMP_API_ID, nextLanguage);
       setAdvisory(response.advisory);
-    }, "Advisory language updated.");
+    }, "Advisory language updated.", refreshAuditLog);
   }
 
   async function approveAdvisory() {
@@ -256,7 +461,7 @@ function App() {
     await runApiAction(async () => {
       const response = await api.approve(advisory.advisory_id);
       setAdvisory(response.advisory);
-    }, "Plan recorded");
+    }, "Plan recorded", refreshAuditLog);
   }
 
   async function addRepairNote() {
@@ -265,13 +470,15 @@ function App() {
     await runApiAction(async () => {
       await api.addRepairNote(PUMP_API_ID, note);
       setRepairNote("");
-    }, "Repair note recorded.");
+    }, "Repair note recorded.", refreshRepairAndAudit);
   }
 
   async function advanceSimulation(days: number) {
+    const successMessage =
+      `Advanced simulated time by ${days} day${days === 1 ? "" : "s"}.`;
     await runApiAction(async () => {
       for (let day = 0; day < days; day += 1) await api.step();
-    }, `Advanced simulated time by ${days} day${days === 1 ? "" : "s"}.`);
+    }, successMessage, refreshSimulationData);
   }
 
   return (
@@ -332,6 +539,12 @@ function App() {
           readings={readings}
           baseline={baseline}
           scenario={scenario}
+          playing={playing}
+          speed={speed}
+          progress={progress}
+          samples={samples}
+          timeline={timeline}
+          prefersReducedMotion={prefersReducedMotion}
           group={group}
           marginPercent={marginPercent}
           assessments={assessments}
@@ -351,7 +564,11 @@ function App() {
           onReading={updateReading}
           onLeakage={updateLeakage}
           onNameplate={updateNameplate}
-          onScenario={chooseScenario}
+          onScenario={selectScenario}
+          onPlay={playSimulation}
+          onPause={() => setPlaying(false)}
+          onSimulationReset={() => resetSimulationToBaseline()}
+          onSpeed={setSpeed}
           onGroup={setGroup}
           onMargin={setMarginPercent}
           onSaveBaseline={saveBaseline}
@@ -359,12 +576,17 @@ function App() {
           onRefresh={() => void refreshApi()}
           onStep={(days) => void advanceSimulation(days)}
           onResetSimulation={() =>
-            void runApiAction(api.reset, "Simulated time reset.")
+            void runApiAction(
+              api.reset,
+              "Simulated time reset.",
+              refreshSimulationData,
+            )
           }
           onInjectFault={() =>
             void runApiAction(
               () => api.injectFault(PUMP_API_ID),
               "Synthetic bearing input scheduled in the API stream.",
+              refreshAuditLog,
             )
           }
           onLanguage={(value) => void changeLanguage(value)}
@@ -374,12 +596,14 @@ function App() {
             void runApiAction(
               () => api.later(advisory.advisory_id),
               "Owner deferral recorded.",
+              refreshAdvisoryAndAudit,
             )
           }
           onSoundsOdd={() =>
             void runApiAction(
               () => api.soundsOdd(PUMP_API_ID),
               "Owner observation recorded.",
+              refreshAuditLog,
             )
           }
           onRepairNote={setRepairNote}
@@ -402,6 +626,12 @@ interface DashboardProps {
   readings: PumpReadings;
   baseline: PumpBaseline;
   scenario: Scenario;
+  playing: boolean;
+  speed: number;
+  progress: number;
+  samples: SimulationSample[];
+  timeline: PartStatusEvent[];
+  prefersReducedMotion: boolean;
   group: MachineGroup;
   marginPercent: number;
   assessments: ReturnType<typeof evaluatePump>;
@@ -425,6 +655,10 @@ interface DashboardProps {
     value: number,
   ) => void;
   onScenario: (scenario: Scenario) => void;
+  onPlay: () => void;
+  onPause: () => void;
+  onSimulationReset: () => void;
+  onSpeed: (speed: number) => void;
   onGroup: (group: MachineGroup) => void;
   onMargin: (margin: number) => void;
   onSaveBaseline: () => void;
@@ -442,6 +676,9 @@ interface DashboardProps {
 }
 
 function DashboardPage(props: DashboardProps) {
+  const faultedParts = props.assessments.filter(
+    (assessment) => assessment.status === "Fault",
+  );
   return (
     <main>
       <section className="screen-heading">
@@ -456,7 +693,32 @@ function DashboardPage(props: DashboardProps) {
         <span className="mode-chip">Mode: {formatMode(props.mode)}</span>
       </section>
 
-      <ControlsPanel {...props} />
+      {faultedParts.length > 0 && (
+        <div className="fault-alert-banner" role="alert">
+          <strong>ALERT</strong>
+          {faultedParts.map((assessment) => (
+            <p key={assessment.id}>
+              ALERT: {assessment.name} likely{" "}
+              {assessment.findings.map((finding) => finding.likelyFault).join("; ")}
+            </p>
+          ))}
+          <small>Diagnostic possibilities, not confirmed failures.</small>
+        </div>
+      )}
+
+      <RunSimulationPanel
+        scenario={props.scenario}
+        playing={props.playing}
+        speed={props.speed}
+        progress={props.progress}
+        samples={props.samples}
+        timeline={props.timeline}
+        onScenario={props.onScenario}
+        onPlay={props.onPlay}
+        onPause={props.onPause}
+        onReset={props.onSimulationReset}
+        onSpeed={props.onSpeed}
+      />
 
       <section className="panel parts-dashboard" aria-labelledby="parts-title">
         <div className="panel-heading">
@@ -481,29 +743,21 @@ function DashboardPage(props: DashboardProps) {
               alertLine={props.health?.alert_line ?? null}
               mode={props.mode}
               online={props.online}
+              prefersReducedMotion={props.prefersReducedMotion}
             />
           ))}
         </div>
       </section>
 
-      <AdvisoryPanel
-        advisory={props.advisory}
-        mode={props.mode}
-        alerts={props.alerts}
-        language={props.language}
-        busy={props.busy}
-        repairs={props.repairs}
-        audit={props.audit}
-        repairNote={props.repairNote}
-        onLanguage={props.onLanguage}
-        onApprove={props.onApprove}
-        onLater={props.onLater}
-        onSoundsOdd={props.onSoundsOdd}
-        onRepairNote={props.onRepairNote}
-        onAddRepair={props.onAddRepair}
-      />
+      <details className="manual-controls">
+        <summary>Advanced: edit readings by hand (for testing)</summary>
+        <p>
+          No sensors are connected, so these boxes stand in for sensor readings.
+        </p>
+        <ControlsPanel {...props} />
+      </details>
 
-      <details className="advanced-panel">
+      <details className="advanced-panel" aria-busy={props.busy}>
         <summary>Simulated time (advanced)</summary>
         <p>
           This advances the existing synthetic API stream only. It is separate
@@ -514,6 +768,11 @@ function DashboardPage(props: DashboardProps) {
           <span>API mode: {formatMode(props.mode)}</span>
           <span>Manual / simulated input. No live sensors connected.</span>
         </div>
+        {props.busy && (
+          <p className="advanced-loading" role="status" aria-live="polite">
+            Updating simulated time and API records…
+          </p>
+        )}
         <div className="control-actions">
           <button
             className="button-primary"
@@ -552,20 +811,35 @@ function DashboardPage(props: DashboardProps) {
           </button>
         </div>
       </details>
+
+      <AdvisoryPanel
+        advisory={props.advisory}
+        mode={props.mode}
+        alerts={props.alerts}
+        language={props.language}
+        busy={props.busy}
+        repairs={props.repairs}
+        audit={props.audit}
+        repairNote={props.repairNote}
+        onLanguage={props.onLanguage}
+        onApprove={props.onApprove}
+        onLater={props.onLater}
+        onSoundsOdd={props.onSoundsOdd}
+        onRepairNote={props.onRepairNote}
+        onAddRepair={props.onAddRepair}
+      />
     </main>
   );
 }
 
 function ControlsPanel({
   readings,
-  scenario,
   group,
   marginPercent,
   vibrationZone,
   onReading,
   onLeakage,
   onNameplate,
-  onScenario,
   onGroup,
   onMargin,
   onSaveBaseline,
@@ -637,28 +911,7 @@ function ControlsPanel({
             onChange={(event) => onMargin(Number(event.target.value))}
           />
         </label>
-        <label className="field-control scenario-control">
-          <span>Scenario</span>
-          <select
-            value={scenario}
-            onChange={(event) =>
-              onScenario(event.target.value as Scenario)
-            }
-          >
-            <option value="">Manual values</option>
-            {SCENARIOS.map((option) => (
-              <option key={option}>{option}</option>
-            ))}
-          </select>
-        </label>
       </div>
-      <p className="scenario-note">
-        Scenario selection sets illustrative scenario values based on the saved
-        baseline. These are not measurements or source-derived limits.
-        {scenario && scenario !== "Normal" && (
-          <strong> Current values: illustrative scenario values.</strong>
-        )}
-      </p>
 
       <div className="zone-reference">
         <div>
@@ -778,196 +1031,6 @@ function NameplateInputs({
         />
       </label>
     </fieldset>
-  );
-}
-
-function PartCard({
-  assessment,
-  readings,
-  machine,
-  history,
-  alertLine,
-  mode,
-  online,
-}: {
-  assessment: ReturnType<typeof evaluatePump>[number];
-  readings: PumpReadings;
-  machine: Machine | null;
-  history: HealthPoint[];
-  alertLine: number | null;
-  mode: string;
-  online: boolean;
-}) {
-  return (
-    <article className={`part-card part-status-${assessment.status.toLowerCase()}`}>
-      <div className="part-title-row">
-        <h3>{assessment.name}</h3>
-        <span className={`status-tag ${assessment.status.toLowerCase()}`}>
-          <i aria-hidden="true" />
-          {assessment.status}
-        </span>
-      </div>
-      {assessment.findings.length === 0 ? (
-        <p className="part-ok-copy">
-          No rule triggered for these manual values against the saved baseline.
-        </p>
-      ) : (
-        <div className="finding-list">
-          {assessment.findings.map((finding) => {
-            const source = SOURCE_BY_ID.get(finding.sourceId);
-            return (
-              <section className="finding" key={finding.ruleId}>
-                <dl>
-                  <div>
-                    <dt>Part</dt>
-                    <dd>{assessment.name}</dd>
-                  </div>
-                  <div>
-                    <dt>Likely fault</dt>
-                    <dd>{finding.likelyFault}</dd>
-                  </div>
-                  <div>
-                    <dt>Why</dt>
-                    <dd>{finding.why}</dd>
-                  </div>
-                  <div>
-                    <dt>Typical fix</dt>
-                    <dd>{finding.typicalFix}</dd>
-                  </div>
-                  <div>
-                    <dt>Supporting source</dt>
-                    <dd>
-                      {source ? (
-                        <a href={source.url} target="_blank" rel="noreferrer">
-                          {source.title}
-                        </a>
-                      ) : (
-                        "Reference information"
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Sudden vs gradual</dt>
-                    <dd>
-                      <span className="development-tag">
-                        {finding.development}
-                      </span>
-                      <small>
-                        Classification framing:{" "}
-                        <a
-                          href="https://www.pumpsandsystems.com/pump-troubleshooting-problems-and-failures"
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          Pumps &amp; Systems
-                        </a>
-                      </small>
-                    </dd>
-                  </div>
-                </dl>
-                {assessment.id === "bearings" ||
-                assessment.id === "mechanical-seal" ? (
-                  <p className="root-cause-note">
-                    Check the root cause, not just the part (for example
-                    misalignment, vibration, wrong operating conditions,
-                    installation).
-                  </p>
-                ) : null}
-                <p className="safety-note">
-                  Isolate power and relieve pressure before any inspection.
-                </p>
-              </section>
-            );
-          })}
-        </div>
-      )}
-      {assessment.id === "motor-electrical" && (
-        <p className="nameplate-note">
-          Entered pump nameplate power: {readings.pumpPowerKw.toFixed(2)} kW.
-        </p>
-      )}
-      {assessment.id === "bearings" && (
-        <div className="model-evidence">
-          <div className="model-evidence-heading">
-            <h4>Model evidence (simulated, bearings only)</h4>
-            <span>{formatMode(mode)}</span>
-          </div>
-          {!online ? (
-            <p>Unavailable: API not reachable. No model measurement is shown.</p>
-          ) : !machine ? (
-            <p>Nothing recorded yet. No model evidence is available.</p>
-          ) : (
-            <>
-              {!hasModelScore(machine) ? (
-                <p>Learning this pump&apos;s normal; model score not available yet.</p>
-              ) : (
-                <p className="model-score">
-                  Score: <strong>{machine.latest_score.toFixed(3)}</strong>
-                  {machine.alerted ? (
-                    <span className="model-alert">Alert recorded</span>
-                  ) : null}
-                </p>
-              )}
-              {history.length > 0 && (
-                <div className="model-chart-caption">
-                  Alert line from API: {alertLine?.toFixed(1) ?? "Unavailable"}
-                </div>
-              )}
-              {history.length > 0 && (
-                <HealthChart history={history} />
-              )}
-            </>
-          )}
-        </div>
-      )}
-    </article>
-  );
-}
-
-function HealthChart({ history }: { history: HealthPoint[] }) {
-  const data = mapChartData(history).filter((point) => point.score !== null);
-  if (!data.length) return <p>No model history recorded.</p>;
-  const width = 680;
-  const height = 190;
-  const left = 40;
-  const right = 10;
-  const top = 14;
-  const bottom = 28;
-  const line = data[0].alertLine;
-  const maxDay = Math.max(...data.map((point) => point.day), 1);
-  const maxScore = Math.max(line * 1.4, ...data.map((point) => point.score ?? 0));
-  const x = (day: number) =>
-    left + ((day - 1) / Math.max(maxDay - 1, 1)) * (width - left - right);
-  const y = (score: number) =>
-    top + (1 - score / maxScore) * (height - top - bottom);
-  const path = data
-    .map((point, index) => {
-      const command = index === 0 ? "M" : "L";
-      return `${command}${x(point.day).toFixed(1)},${y(point.score ?? 0).toFixed(1)}`;
-    })
-    .join(" ");
-  return (
-    <div className="chart-wrap" role="img" aria-label="Simulated bearing model score history">
-      <svg viewBox={`0 0 ${width} ${height}`} className="health-chart">
-        <line x1={left} y1={height - bottom} x2={width - right} y2={height - bottom} className="axis-line" />
-        <line x1={left} y1={top} x2={left} y2={height - bottom} className="axis-line" />
-        <line x1={left} y1={y(line)} x2={width - right} y2={y(line)} className="threshold-line" />
-        <text x={left} y={height - 8} className="axis-text">Day 1</text>
-        <text x={width - right} y={height - 8} className="axis-text" textAnchor="end">
-          Day {maxDay}
-        </text>
-        <path d={path} className="score-path" />
-        {data.filter((point) => point.alert).map((point) => (
-          <circle
-            key={`model-alert-${point.day}`}
-            cx={x(point.day)}
-            cy={y(point.score ?? 0)}
-            r="4"
-            className="alert-dot"
-          />
-        ))}
-      </svg>
-    </div>
   );
 }
 

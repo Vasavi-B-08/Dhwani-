@@ -532,8 +532,18 @@ not fabricate sensor values, cache API results, or queue offline actions.
 
 - `app/package.json`, `app/package-lock.json`, `app/vite.config.ts`, and
   `app/tsconfig*.json`: define the React, TypeScript, Vite, and Vitest setup.
-- `app/src/App.tsx`: manual controls, seven part cards, API advisory/approval,
-  audit and repair records, sources page, and advanced API simulation section.
+- `app/src/App.tsx`: simulation playback state, manual controls, seven part
+  cards, API advisory/approval, audit and repair records, sources page, and
+  advanced API simulation section.
+- `app/src/simulation.ts` and `app/src/RunSimulationPanel.tsx`: deterministic
+  20-second interpolation, playback controls, speed, trend chart, and
+  per-part status timeline. This frontend demo is separate from API time.
+- `app/src/PartCard.tsx`, `app/src/PartIllustration.tsx`, and
+  `app/src/partPresentation.ts`: reusable part cards, original inline SVG
+  drawings, plain-English descriptions, details, and reduced-motion behavior.
+- `app/src/simulation.test.ts` and `app/src/PartCard.test.tsx`: deterministic
+  playback, scenario rule outcomes, status labels, illustrations, and
+  reduced-motion checks.
 - `app/src/pumpRules.ts`: typed input/baseline structures, default manual
   entries, vibration-zone reference boundaries, diagnostic rule table,
   baseline creation, and illustrative scenario generation.
@@ -594,3 +604,9 @@ information, not field-verified.
   worth checking; it is not proof of failure.
 - **Model evidence**: the separate existing anomaly score produced from
   synthetic vibration windows and displayed only in the Bearings card.
+- **Deterministic simulation**: the same chosen scenario and starting
+  baseline always produce the same illustrative readings.
+- **Interpolation**: the gradual calculation that moves numeric inputs from
+  the saved starting values toward the selected scenario values.
+- **Status timeline**: a record of when a part's OK, Watch, or Fault label
+  changes during the browser simulation.

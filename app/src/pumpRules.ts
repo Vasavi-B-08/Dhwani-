@@ -54,7 +54,7 @@ export interface DiagnosticFinding {
 }
 
 export interface PartAssessment {
-  id: string;
+  id: PumpPartId;
   name: string;
   status: DiagnosticStatus;
   findings: DiagnosticFinding[];
@@ -89,6 +89,8 @@ export const PUMP_PARTS = [
   { id: "suction-cavitation", name: "Suction and cavitation" },
   { id: "dry-running", name: "Dry running" },
 ] as const;
+
+export type PumpPartId = (typeof PUMP_PARTS)[number]["id"];
 
 export const RULE_TABLE: RuleDefinition[] = [
   {
@@ -206,7 +208,7 @@ export const RULE_TABLE: RuleDefinition[] = [
     development: "Gradual",
     matches: ({ readings, baseline }) =>
       leakageRank(readings.leakage) > leakageRank(baseline.leakage),
-    status: "Watch",
+    status: "Fault",
   },
   {
     id: "dry-running-signature",

@@ -1,3 +1,5 @@
+from time import perf_counter
+
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -93,6 +95,19 @@ def test_health_and_machines_use_the_fixed_held_out_demo_split(api_context):
     )
     _assert_label_free(health)
     _assert_label_free(machines)
+
+
+def test_single_day_step_completes_under_two_seconds(api_context):
+    client, _ = api_context
+    _reset(client)
+
+    started = perf_counter()
+    response = client.post("/api/simulation/step")
+    elapsed = perf_counter() - started
+
+    assert response.status_code == 200
+    assert response.json()["day"] == 1
+    assert elapsed < 2.0, f"single-day API step took {elapsed:.3f}s"
 
 
 def test_api_alerts_require_two_consecutive_scores_and_create_audit_proposal(

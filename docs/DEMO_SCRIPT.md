@@ -30,33 +30,33 @@ unavailable.
 
 ## Exact run and clicks
 
-1. **Introduce the scope (0:00–0:25).** Point to the persistent no-live-sensor
-   label and the page heading **Centrifugal pump set**. Say: “This is a
-   manual-input prototype. No live sensors are connected, and these source
-   summaries have not been field-verified.”
-2. **Demonstrate the rules (0:25–1:20).** In **Current operating values**,
-   select **Group 2**, then choose **Bearing wear**. Point to the text
-   **illustrative scenario values** and the bearing/shaft cards. Explain that
-   the rules compare the displayed manual values to the saved manual baseline
-   and show possibilities rather than confirmed failures. Change one number
-   input to demonstrate the live response.
-3. **Show the baseline (1:20–1:40).** Click **Set current values as baseline
-   (normal)**. Explain that saving the current manual entries changes the
-   comparison baseline; it does not train or change the ML model.
-4. **Show source notes (1:40–2:00).** Open **Sources and reference
-   information**. Point out the warning that this is a secondary summary that
-   must be checked against the originals. Do not describe the source table as
-   a field-verified pump diagnosis.
-5. **Optionally show the separate simulated model/API path (2:00–3:00).**
-   Return to the dashboard. Expand **Simulated time (advanced)**, click
-   **Reset simulated time**, then **Inject synthetic bearing change**. Step
-   through the existing API stream until it records an alert. The API test
-   scenario's first alert is on simulated day 19; this is a synthetic model
-   result, not a physical warning lead time. Look for **Model evidence
-   (simulated, bearings only)** inside the Bearings card. The advisory uses
-   the API's English, Kannada, or Hindi template. Show **Weak evidence**,
-   then click **Later** or **Yes, plan it** to record an owner decision.
-   The audit log records the action; no app action stops or controls a pump.
+1. **Introduce the scope (0:00–0:25).** Point to the persistent
+   **Manual / simulated input. No live sensors connected.** label and the
+   heading **Centrifugal pump set**. Say: “This is a frontend demonstration
+   driven by manual or illustrative values. No live sensors are connected.”
+2. **Run an illustrative case (0:25–1:10).** In **Run simulation**, choose
+   **Seal leak**, set the speed to **2.0×**, and click **Play**. Point to the
+   progress bar, reading trends, and status timeline. The animation lasts about
+   half the displayed 20-second duration at that speed. Values interpolate
+   deterministically from the saved baseline; no randomness is used.
+3. **Open the fault details (1:10–1:40).** Click the **Mechanical seal** card
+   summary if it is closed. Point to the likely fault, reading evidence,
+   typical fix, root-cause note, safety line, and supporting source. Say:
+   “This is a diagnostic possibility, not a confirmed failure.”
+4. **Show the manual controls (1:40–2:00).** Open
+   **Advanced: edit readings by hand (for testing)**. Point to the exact
+   no-sensor explanation and the baseline buttons. Explain that this baseline
+   affects only the browser's transparent rules, not the ML model.
+5. **Show source notes (2:00–2:15).** Open **Sources and reference
+   information**. Point out the warning that this is a secondary summary to
+   check against originals and is not field-verified.
+6. **Optionally show the separate API path (2:15–3:00).** Return to the
+   dashboard. Expand **Simulated time (advanced)**, click **Reset simulated
+   time**, then **Inject synthetic bearing change**. Step the existing API
+   stream to its alert. The seed-2026 demo's alert is on simulated day 19;
+   this is not a physical warning lead time. Show **Model evidence (simulated,
+   bearings only)** in Bearings and the separate API advisory. The advisory
+   uses the configured mode; owner approval records a decision only.
 
 If the API stream is already advanced, reset it before the optional model
 walkthrough. Manual **Reset** resets only the manual values and their baseline;
