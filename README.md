@@ -10,9 +10,9 @@ The dashboard opens directly on the single centrifugal pump set. Its controls
 and scenarios use illustrative/manual values; the Bearings card separately
 shows the existing model evidence only when the API is reachable.
 
-| Pump dashboard with a simulated alert | Fault details open |
+| Pump dashboard with per-part trends and a simulated alert | Fault details and trend open |
 |---|---|
-| ![Pump dashboard with an illustrative seal alert](docs/screenshots/dashboard-fault.png) | ![Mechanical seal fault details](docs/screenshots/part-details-fault.png) |
+| ![Pump dashboard with per-part reading trends and an illustrative seal alert](docs/screenshots/dashboard-fault.png) | ![Mechanical seal fault details and reading trend](docs/screenshots/part-details-fault.png) |
 
 | Advisory and owner records | Sources and reference information |
 |---|---|
@@ -34,9 +34,12 @@ Follow [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md). In brief:
 1. Start the API and frontend using the commands below.
 2. Read the persistent label: **Manual / simulated input. No live sensors connected.**
 3. In **Run simulation**, choose **Seal leak**, then press **Play**. Watch the
-   illustrative readings, timeline, and Mechanical seal card update.
+   illustrative readings, timeline, and Mechanical seal card update. Each
+   part card has its own compact trend for the readings used by its rules.
 4. Open the Mechanical seal card to show the likely-fault details, evidence,
-   safety reminder, and the explicit possibility-not-confirmation caveat.
+   charted leakage and bearing temperature against the saved baseline, the
+   status-change marker, safety reminder, and possibility-not-confirmation
+   caveat.
 5. Open **Advanced: edit readings by hand (for testing)** to inspect the
    manual controls and baseline actions. These do not connect to sensors.
 6. Open **Sources and reference information** and note the secondary-summary
@@ -102,8 +105,10 @@ stop a pump. Owner approval records a plan only.
   identification.
 - **Run simulation:** the selected illustrative scenario interpolates from
   the saved baseline over the displayed simulation duration. The trend chart
-  and status timeline are generated in the browser; this does not change the
-  backend or Phase 2 ML scorer.
+  and status timeline are generated in the browser. Each part card reuses
+  that same readings history to chart only its rule inputs, with a dashed
+  saved-baseline reference and a marker when its status changes. These charts
+  do not add thresholds or change the backend or Phase 2 ML scorer.
 - **Model evidence:** the existing ML pipeline uses synthetic vibration
   windows and appears only inside the Bearings card. The manual inputs do not
   alter its model, thresholds, or evaluation.

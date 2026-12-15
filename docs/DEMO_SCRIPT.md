@@ -36,11 +36,15 @@ unavailable.
    driven by manual or illustrative values. No live sensors are connected.”
 2. **Run an illustrative case (0:25–1:10).** In **Run simulation**, choose
    **Seal leak**, set the speed to **2.0×**, and click **Play**. Point to the
-   progress bar, reading trends, and status timeline. The animation lasts about
-   half the displayed 20-second duration at that speed. Values interpolate
-   deterministically from the saved baseline; no randomness is used.
+   progress bar, shared reading history, and status timeline. Then point out
+   the compact chart on each part card: it contains only the readings used by
+   that part's rule, with a dashed baseline and a status-change marker. The
+   animation lasts about half the displayed 20-second duration at that speed.
+   Values interpolate deterministically from the saved baseline; no
+   randomness is used.
 3. **Open the fault details (1:10–1:40).** Click the **Mechanical seal** card
-   summary if it is closed. Point to the likely fault, reading evidence,
+   summary if it is closed. Point to its leakage and bearing-temperature
+   trend, the point where its status changed, likely fault, reading evidence,
    typical fix, root-cause note, safety line, and supporting source. Say:
    “This is a diagnostic possibility, not a confirmed failure.”
 4. **Show the manual controls (1:40–2:00).** Open
@@ -67,7 +71,8 @@ walkthrough. Manual **Reset** resets only the manual values and their baseline;
 - The dashboard's manual rules are not the Phase 2 ML scorer and are not
   validated against field data.
 - The existing model evidence is generated from synthetic vibration only and
-  concerns bearing-like change only.
+  concerns bearing-like change only. It remains separate from the
+  rule-based reading trends on each part card.
 - An API alert does not confirm that a part has failed or predict a real
   breakdown date.
 - The FMEA and source page are secondary reference information, not

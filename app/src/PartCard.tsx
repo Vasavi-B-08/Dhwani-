@@ -1,16 +1,21 @@
 import { useEffect, useState } from "react";
 import type { HealthPoint, Machine } from "./types";
-import type { PartAssessment, PumpReadings } from "./pumpRules";
+import type { PartAssessment, PumpBaseline, PumpReadings } from "./pumpRules";
 import { hasModelScore, mapChartData } from "./viewModels";
 import { PART_PRESENTATION, shouldPulseFault } from "./partPresentation";
 import { PartIllustration } from "./PartIllustration";
+import { PartReadingTrend } from "./PartReadingTrend";
 import { REFERENCE_SOURCES } from "./referenceSources";
+import type { PartStatusEvent, SimulationSample } from "./simulation";
 
 const SOURCE_BY_ID = new Map(REFERENCE_SOURCES.map((source) => [source.id, source]));
 
 export function PartCard({
   assessment,
   readings,
+  baseline,
+  readingSamples,
+  timeline,
   machine,
   history,
   alertLine,
@@ -20,6 +25,9 @@ export function PartCard({
 }: {
   assessment: PartAssessment;
   readings: PumpReadings;
+  baseline: PumpBaseline;
+  readingSamples: SimulationSample[];
+  timeline: PartStatusEvent[];
   machine: Machine | null;
   history: HealthPoint[];
   alertLine: number | null;
@@ -164,6 +172,14 @@ export function PartCard({
           )}
         </div>
       </details>
+
+      <PartReadingTrend
+        assessment={assessment}
+        readings={readings}
+        baseline={baseline}
+        samples={readingSamples}
+        timeline={timeline}
+      />
 
       {assessment.id === "bearings" && (
         <div className="model-evidence">

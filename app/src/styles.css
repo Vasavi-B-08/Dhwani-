@@ -1638,6 +1638,121 @@ button:disabled {
   padding-top: 10px;
 }
 
+.part-reading-trend {
+  margin: 13px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid rgba(154, 171, 181, 0.14);
+}
+
+.part-reading-trend figcaption {
+  margin-bottom: 4px;
+  color: #d7e2e5;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.part-reading-chart-wrap {
+  width: 100%;
+}
+
+.part-reading-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.part-reading-label {
+  fill: #d7e2e5;
+  font-size: 8px;
+}
+
+.part-reading-value {
+  fill: var(--muted);
+  font-size: 7px;
+}
+
+.part-reading-axis {
+  fill: var(--muted);
+  font-size: 7px;
+}
+
+.part-reading-baseline {
+  stroke: #b6c4ca;
+  stroke-dasharray: 3 3;
+  stroke-width: 1;
+  opacity: 0.72;
+}
+
+.part-reading-rated {
+  stroke: var(--amber);
+  stroke-dasharray: 2 3;
+  stroke-width: 1.2;
+}
+
+.part-reading-path {
+  fill: none;
+  stroke: var(--teal);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.part-reading-point {
+  fill: var(--teal);
+  stroke: var(--card);
+  stroke-width: 1;
+}
+
+.part-reading-status-marker {
+  stroke-dasharray: 2 2;
+  stroke-width: 1.2;
+}
+
+.part-reading-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 8px;
+}
+
+.part-reading-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.part-reading-legend i {
+  width: 11px;
+  height: 0;
+  border-top: 2px solid var(--teal);
+}
+
+.part-reading-legend .legend-baseline {
+  border-top: 1px dashed #b6c4ca;
+}
+
+.part-reading-legend .legend-rated {
+  border-top: 1px dashed var(--amber);
+}
+
+.part-reading-legend .legend-status {
+  width: 6px;
+  height: 6px;
+  border: 0;
+  border-radius: 50%;
+}
+
+.part-reading-legend .legend-status.watch {
+  background: var(--amber);
+}
+
+.part-reading-legend .legend-status.fault {
+  background: var(--red);
+}
+
 .diagnostic-possibility {
   margin: 0;
   color: #ffd18e;

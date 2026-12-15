@@ -541,9 +541,14 @@ not fabricate sensor values, cache API results, or queue offline actions.
 - `app/src/PartCard.tsx`, `app/src/PartIllustration.tsx`, and
   `app/src/partPresentation.ts`: reusable part cards, original inline SVG
   drawings, plain-English descriptions, details, and reduced-motion behavior.
+- `app/src/PartReadingTrend.tsx`: compact rule-input trends on all seven cards.
+  It reuses the Run simulation reading history, draws the saved baseline, and
+  marks the first Watch/Fault status change. The motor card also shows its
+  nameplate rated-current reference; only the separate Bearings model chart
+  has an alert line or model score.
 - `app/src/simulation.test.ts` and `app/src/PartCard.test.tsx`: deterministic
   playback, scenario rule outcomes, status labels, illustrations, and
-  reduced-motion checks.
+  reduced-motion and per-card trend checks.
 - `app/src/pumpRules.ts`: typed input/baseline structures, default manual
   entries, vibration-zone reference boundaries, diagnostic rule table,
   baseline creation, and illustrative scenario generation.

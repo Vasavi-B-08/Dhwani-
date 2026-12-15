@@ -738,6 +738,9 @@ function DashboardPage(props: DashboardProps) {
               key={assessment.id}
               assessment={assessment}
               readings={props.readings}
+              baseline={props.baseline}
+              readingSamples={props.samples}
+              timeline={props.timeline}
               machine={assessment.id === "bearings" ? props.machine : null}
               history={assessment.id === "bearings" ? props.history : []}
               alertLine={props.health?.alert_line ?? null}
